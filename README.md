@@ -14,6 +14,7 @@ everything that turns those facts into a result, the same way wherever it runs:
 | `codeflower-audit score` | derives every score with the rubric and writes `audit.json` |
 | `codeflower-audit seal` | checks the deliverables, assembles the public folder and stamps it (`SEAL.json`) |
 | `codeflower-audit verify` | checks a sealed folder: hashes, scores, report and transcript |
+| `codeflower-audit submit` | verifies a sealed folder, then uploads it to the audit registry (`CODEFLOWER_AUDIT_REGISTRY`, with an API token in `CODEFLOWER_REGISTRY_TOKEN`) |
 
 In the sandbox, `init`, `text`, `lookup` and `compare` gather the facts; they run
 `gather/codeflower-audit-gather`, which needs Python and the network.

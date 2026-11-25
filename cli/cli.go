@@ -34,17 +34,20 @@ computer and in the registry.
   score   derive the scores with the rubric and write audit.json
   seal    check the deliverables, assemble the public folder and stamp it
   verify  check a sealed folder: hashes, scores, report and transcript
+  submit  upload a sealed folder to the audit registry
 
 In the sandbox, codeflower-audit init, text, lookup and compare gather the
 facts (they run codeflower-audit-gather, which needs Python and the network).
 
 The agent never writes a score: it records facts on fixed scales, and score
-derives the numbers. A sealed folder is meant to be pushed unchanged to GitHub;
-any edit breaks the seal, which verify reports.`,
+derives the numbers. A sealed folder is published unchanged, with submit or
+in a GitHub repository; any edit breaks the seal, which verify reports.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	command.AddCommand(auditCheckCommand(), auditScoreCommand(), auditSealCommand(), auditVerifyCommand())
+	command.AddCommand(
+		auditCheckCommand(), auditScoreCommand(), auditSealCommand(), auditVerifyCommand(), auditSubmitCommand(),
+	)
 	if gather {
 		for _, name := range []string{"init", "text", "lookup", "compare"} {
 			command.AddCommand(gatherCommand(name))

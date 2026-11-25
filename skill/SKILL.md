@@ -201,9 +201,12 @@ plan and how the work went, never an outcome that is not also in `targets.yaml`.
     (`add_plan`), and tell the user that the folder, including the transcript of this chat and the plan
     with its comments, will be public.
     After sealing, **do not change anything** in the folder or in `audit/`. Tell the user, in a few
-    lines: the folder, the headline, to push it **unchanged** to a new empty GitHub repository with
-    the topic `codeflower-audit` (and how: `gh repo create NAME --public --source . --push` from the
-    folder, which they run, or you run only when they ask), and that any edit breaks the seal. To
+    lines: the folder, the headline, and the two ways to publish it **unchanged**, both of which they
+    run (you run them only when they ask): upload it to the audit registry with
+    `codeflower-audit submit audit-SLUG/` (it needs `CODEFLOWER_REGISTRY_TOKEN`, a token from the
+    registry's Settings, and `CODEFLOWER_AUDIT_REGISTRY`), or push it to a new empty GitHub repository
+    with the topic `codeflower-audit` (`gh repo create NAME --public --source . --push` from the
+    folder) and submit that repository on the registry's site. Any edit breaks the seal. To
     change a sealed audit, reopen it with the user, change the facts, score and seal again: the new
     seal records the one it replaces.
 
