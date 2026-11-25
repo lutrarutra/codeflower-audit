@@ -49,3 +49,31 @@ func TestGatherWithoutTheGathererSaysWhere(t *testing.T) {
 		t.Fatalf("lookup: %v", err)
 	}
 }
+
+func TestRootsPlanReadsCodeflowerRoots(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("codeflower-roots is the sandbox's")
+	}
+	dir := t.TempDir()
+	write := func(tree string) {
+		script := "#!/bin/sh\n[ \"$*\" = \"tree --json\" ] || exit 2\ncat <<'JSON'\n" + tree + "\nJSON\n"
+		if err := os.WriteFile(filepath.Join(dir, "codeflower-roots"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("CODEFLOWER_ROOTS_COMMAND", filepath.Join(dir, "codeflower-roots"))
+	write(`{"ideas":[{"id":1,"title":"Audit","chats":[{"sessionId":"s1"}]}],"errors":[]}`)
+	plan, err := rootsPlan()
+	if err != nil || !strings.Contains(string(plan), `"Audit"`) || strings.Contains(string(plan), "s1") {
+		t.Fatalf("plan %s: %v", plan, err)
+	}
+	write(`{"ideas":[],"errors":[]}`)
+	if plan, err := rootsPlan(); err != nil || plan != nil {
+		t.Fatalf("empty: %s %v", plan, err)
+	}
+	t.Setenv("CODEFLOWER_ROOTS_COMMAND", "")
+	t.Setenv("PATH", t.TempDir())
+	if plan, err := rootsPlan(); err != nil || plan != nil {
+		t.Fatalf("no codeflower-roots: %s %v", plan, err)
+	}
+}

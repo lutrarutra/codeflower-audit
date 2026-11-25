@@ -168,7 +168,7 @@ means. The same facts always give the same bytes.`,
 
 func auditSealCommand() *cobra.Command {
 	var dir, out string
-	var noTranscript bool
+	var noTranscript, noRoots bool
 	command := &cobra.Command{
 		Use:   "seal",
 		Short: "Assemble an audit's public folder and stamp it",
@@ -196,13 +196,20 @@ replaces the folder; the new seal names the one it replaces.`,
 			if out == "" {
 				out = defaultAuditOutput()
 			}
+			var plan []byte
+			if !noRoots {
+				var err error
+				if plan, err = rootsPlan(); err != nil {
+					return err
+				}
+			}
 			image := map[string]any{}
 			for key, variable := range map[string]string{"ref": "CODEFLOWER_IMAGE_REF", "digest": "CODEFLOWER_IMAGE_DIGEST", "id": "CODEFLOWER_IMAGE_ID"} {
 				if value := os.Getenv(variable); value != "" {
 					image[key] = value
 				}
 			}
-			folder, seal, err := audit.Seal(dir, audit.SealOptions{Out: out, Transcript: transcript, Image: image, Now: time.Now()})
+			folder, seal, err := audit.Seal(dir, audit.SealOptions{Out: out, Transcript: transcript, Roots: plan, Image: image, Now: time.Now()})
 			var problems *audit.ProblemsError
 			if errors.As(err, &problems) {
 				printProblems(writer, "error", problems.Problems)
@@ -214,6 +221,9 @@ replaces the folder; the new seal names the one it replaces.`,
 			if transcript == nil {
 				fmt.Fprintln(writer, "  warning: sealed without the chat's transcript; the registry trusts such audits less")
 			}
+			if plan == nil && !noRoots {
+				fmt.Fprintln(writer, "  note: sealed without a plan (no ideas in Roots, or codeflower-roots is not here)")
+			}
 			fmt.Fprintln(writer, "  Push this folder unchanged to a new, empty GitHub repository with the topic codeflower-audit.")
 			fmt.Fprintln(writer, "  Any edit breaks the seal; to change the audit, reopen it and seal it again.")
 			return nil
@@ -222,7 +232,27 @@ replaces the folder; the new seal names the one it replaces.`,
 	auditDirFlag(command, &dir)
 	command.Flags().StringVar(&out, "out", "", "where to write audit-SLUG/ (default: the sandbox's one output folder, else here)")
 	command.Flags().BoolVar(&noTranscript, "no-transcript", false, "seal without the chat's transcript (trusted less)")
+	command.Flags().BoolVar(&noRoots, "no-roots", false, "seal without the plan kept in Roots")
 	return command
+}
+
+// rootsPlan is the project's map of ideas for the seal, from
+// `codeflower-roots tree --json` (CODEFLOWER_ROOTS_COMMAND overrides the
+// command); nil when the command is not here or the map has no ideas.
+func rootsPlan() ([]byte, error) {
+	command := os.Getenv("CODEFLOWER_ROOTS_COMMAND")
+	if command == "" {
+		found, err := exec.LookPath("codeflower-roots")
+		if err != nil {
+			return nil, nil
+		}
+		command = found
+	}
+	raw, err := exec.Command(command, "tree", "--json").Output()
+	if err != nil {
+		return nil, fmt.Errorf("reading the plan with codeflower-roots tree --json: %w (seal --no-roots seals without it)", err)
+	}
+	return audit.RootsPlan(raw)
 }
 
 // defaultAuditOutput is the sandbox's output folder when exactly one is mounted, else the current folder.

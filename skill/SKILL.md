@@ -30,6 +30,25 @@ audit/earlier/          what lookup read of earlier audits: ids, statements, gap
 audit/audit.json        the scorecard (`codeflower-audit score` writes it; never edit it)
 ```
 
+## The plan: Roots
+
+Keep the audit's plan in Roots (the codeflower-roots skill), which the user watches next to the chat
+and comments on: it is how they follow the audit while you work, it ends up in the report, and seal
+keeps it in the sealed folder. `targets.yaml` stays the record of what reproduced: Roots holds the
+plan and how the work went, never an outcome that is not also in `targets.yaml`.
+
+- At the start (step 0), one idea for the audit: `codeflower-roots new "Audit doi:DOI" --todo "Read the
+  paper" --todo "List the targets" --todo "Agree the depth with the user"`.
+- After checkpoint 1, one idea per line of work, built on the audit's idea (`--from`) or on what it
+  needs first: getting each dataset, rebuilding the environment, and the targets, grouped as the
+  pipeline will be (`"Fig. 2: clustering"`, with a todo per target id). A target that needs another
+  one's output builds on it or names it in `--need`.
+- As you work: check off todos, `link` the files each idea produced (results, figures, the report
+  section), set `blocked` with a need for what stops it (a data access request, the user's
+  download), and when a line of work ends, `conclude` it (`--done`, or `--status dropped` with why).
+- Answer the user's comments on an idea with `codeflower-roots comment`; comments are part of the
+  sealed plan, so they are public too.
+
 ## The workflow
 
 0. **Start**: `codeflower-audit init DOI` (the DOI is in `CODEFLOWER_AUDIT_DOI` when the user started
@@ -115,9 +134,10 @@ audit/audit.json        the scorecard (`codeflower-audit score` writes it; never
    were done below full depth or skipped and why, and what a full audit would need), then one section
    per target (key ones first: reported vs reproduced, the figure you made, outcome and gaps, review),
    then Assumptions, Gaps and openness (the artefacts with access and licence), Earlier audits, Effort,
-   and How to rerun. Do not put the paper's own figures in the report unless its licence is CC-BY or
+   **How the audit went** (the plan from Roots: `from scorecard import add_plan; add_plan(report)` in its
+   own section), and How to rerun. Do not put the paper's own figures in the report unless its licence is CC-BY or
    CC0 (credit them). Set `report:` in paper.yaml to the HTML file. After every `codeflower-audit score`, call
-   `add_scorecard` again and finalize the report.
+   `add_scorecard` again (and `add_plan` once the plan is final) and finalize the report.
 11. **Pack** the pipeline: `codeflower-repro pack pipelines/NAME` **without** `--bundle-data` (bundle
     only slim derived inputs whose licence allows it), test it with `codeflower-repro test`, and set
     `archive:` in paper.yaml to the archive's path.
@@ -125,8 +145,11 @@ audit/audit.json        the scorecard (`codeflower-audit score` writes it; never
     the report: only storyteller's own scripts, nothing loaded from outside the file (no raw HTML
     blocks with scripts, no external images). seal asks the code flower
     worker for this chat's transcript (redacted: home folders, tokens, e-mail addresses; tool calls by
-    title only), assembles `audit-SLUG/` in the output folder and stamps it (`SEAL.json`). Before
-    sealing, tell the user that the folder, including the transcript of this chat, will be public.
+    title only), assembles `audit-SLUG/` in the output folder and stamps it (`SEAL.json`). Seal also
+    keeps the plan from Roots in `provenance/roots.json` (each idea's todos, files, conclusion and
+    comments, without the chats). Before sealing, conclude every idea of the audit, redraw the plan
+    (`add_plan`), and tell the user that the folder, including the transcript of this chat and the plan
+    with its comments, will be public.
     After sealing, **do not change anything** in the folder or in `audit/`. Tell the user, in a few
     lines: the folder, the headline, to push it **unchanged** to a new empty GitHub repository with
     the topic `codeflower-audit` (and how: `gh repo create NAME --public --source . --push` from the

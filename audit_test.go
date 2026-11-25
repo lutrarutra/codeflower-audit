@@ -458,3 +458,67 @@ func TestScoreRecordsTheAgentModelAndResourcesItself(t *testing.T) {
 		t.Error("the recorded facts do not read back the same")
 	}
 }
+
+const rootsTree = `{"ideas":[
+ {"id":1,"title":"Audit doi:10.1234/example.2021.001","status":"active","from":[],"todos":[],"needs":[],"files":[],
+  "chats":[{"agent":"claude","sessionId":"s1"}],"comments":[{"by":"user","text":"Start with Fig. 1","at":"2026-11-25"}],"conclusion":""},
+ {"id":2,"title":"Table 1","status":"done","from":[1],"todos":[{"text":"rerun","done":true}],"needs":[],"files":["out/t1.tsv"],
+  "chats":[],"comments":[],"conclusion":"Close."}],"errors":[]}`
+
+func TestRootsPlanKeepsTheWorkAndDropsTheChats(t *testing.T) {
+	plan, err := RootsPlan([]byte(rootsTree))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(plan), "s1") || strings.Contains(string(plan), "chats") || strings.Contains(string(plan), "errors") {
+		t.Errorf("plan keeps the chats: %s", plan)
+	}
+	var kept struct{ Ideas []map[string]any }
+	if err := json.Unmarshal(plan, &kept); err != nil || len(kept.Ideas) != 2 {
+		t.Fatalf("plan %s: %v", plan, err)
+	}
+	if kept.Ideas[1]["title"] != "Table 1" || kept.Ideas[1]["conclusion"] != "Close." || !strings.Contains(string(plan), "Start with Fig. 1") || !strings.Contains(string(plan), "out/t1.tsv") {
+		t.Errorf("plan lacks the work: %s", plan)
+	}
+	if empty, err := RootsPlan([]byte(`{"ideas":[],"errors":[]}`)); err != nil || empty != nil {
+		t.Errorf("empty map: %s %v", empty, err)
+	}
+	for _, bad := range []string{`[]`, `{"ideas":[{"title":"no id"}]}`, `{"ideas":[{"id":1}]}`, `{}`} {
+		if _, err := RootsPlan([]byte(bad)); err == nil {
+			t.Errorf("%s: accepted", bad)
+		}
+	}
+}
+
+func TestSealKeepsThePlanAndVerifyCatchesItsEdits(t *testing.T) {
+	dir, work := finished(t)
+	plan, err := RootsPlan([]byte(rootsTree))
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder, seal, err := Seal(dir, SealOptions{Out: filepath.Join(work, "out"), Roots: plan, Now: time.Unix(0, 0)})
+	if err != nil {
+		if problems, ok := err.(*ProblemsError); ok {
+			t.Fatal(problems.Problems)
+		}
+		t.Fatal(err)
+	}
+	if seal["roots_sha256"] != SHA256(plan) {
+		t.Errorf("roots_sha256 %v", seal["roots_sha256"])
+	}
+	if data, err := os.ReadFile(filepath.Join(folder, "provenance", "roots.json")); err != nil || !bytes.Equal(data, plan) {
+		t.Fatalf("roots.json: %v", err)
+	}
+	readme, _ := os.ReadFile(filepath.Join(folder, "README.md"))
+	if !strings.Contains(string(readme), "the plan the auditor kept") {
+		t.Errorf("README does not name the plan:\n%s", readme)
+	}
+	if problems := Verify(folder); len(problems) > 0 {
+		t.Fatal(problems)
+	}
+	os.WriteFile(filepath.Join(folder, "provenance", "roots.json"), []byte(`{"ideas": []}`), 0o644)
+	problems := strings.Join(Verify(folder), "\n")
+	if !strings.Contains(problems, "provenance/roots.json: does not match SEAL.json") {
+		t.Errorf("an edited plan verifies:\n%s", problems)
+	}
+}

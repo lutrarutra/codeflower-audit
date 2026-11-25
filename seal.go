@@ -33,6 +33,7 @@ const (
 	archiveFile    = "pipeline.tar.gz"
 	transcriptFile = "provenance/transcript.jsonl"
 	sessionFile    = "provenance/session.json"
+	rootsFile      = "provenance/roots.json"
 	tsvFile        = "targets.tsv"
 )
 
@@ -114,6 +115,9 @@ type SealOptions struct {
 	Out string
 	// Transcript is the audit chat's transcript as JSON lines; nil seals without one.
 	Transcript []byte
+	// Roots is the plan the agent kept with code flower's Roots, as RootsPlan
+	// gives it; nil seals without one.
+	Roots []byte
 	// Image is the sandbox image (CODEFLOWER_IMAGE_REF, _DIGEST, _ID).
 	Image map[string]any
 	Now   time.Time
@@ -201,7 +205,13 @@ func Seal(dir string, options SealOptions) (string, map[string]any, error) {
 			}
 			return write(transcriptFile, options.Transcript)
 		},
-		func() error { return write("README.md", Readme(card, options.Transcript != nil)) },
+		func() error {
+			if options.Roots == nil {
+				return nil
+			}
+			return write(rootsFile, options.Roots)
+		},
+		func() error { return write("README.md", Readme(card, options.Transcript != nil, options.Roots != nil)) },
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {
@@ -226,12 +236,16 @@ func Seal(dir string, options SealOptions) (string, map[string]any, error) {
 		"audit_sha256":      SHA256(raw),
 		"archive_sha256":    SHA256(archiveData),
 		"transcript_sha256": nil,
+		"roots_sha256":      nil,
 		"image":             options.Image,
 		"replaces":          replaces,
 		"signature":         nil,
 	}
 	if options.Transcript != nil {
 		seal["transcript_sha256"] = SHA256(options.Transcript)
+	}
+	if options.Roots != nil {
+		seal["roots_sha256"] = SHA256(options.Roots)
 	}
 	sealJSON, err := Canonical(seal)
 	if err != nil {
@@ -375,7 +389,7 @@ func TargetsTSV(card map[string]any) ([]byte, error) {
 }
 
 // Readme is the sealed folder's README: the scorecard rows as a table, and what is where.
-func Readme(card map[string]any, transcript bool) []byte {
+func Readme(card map[string]any, transcript, roots bool) []byte {
 	paper, scores := mapOf(card["paper"]), mapOf(card["scores"])
 	var b strings.Builder
 	title := str(paper["title"])
@@ -434,6 +448,9 @@ func Readme(card map[string]any, transcript bool) []byte {
 	b.WriteString("- `pipeline/` and `pipeline.tar.gz`: what the audit ran, without data or image; rerun it with " +
 		"`codeflower reproduce pipeline.tar.gz --output DIR`.\n")
 	b.WriteString("- `provenance/`: the auditor, versions, interventions, revisions and dissents")
+	if roots {
+		b.WriteString(", the plan the auditor kept (`roots.json`: each line of work, its todos and conclusion)")
+	}
 	if transcript {
 		b.WriteString(", and the audit chat (redacted)")
 	}
@@ -549,6 +566,16 @@ func Verify(folder string) []string {
 			}
 		}
 	}
+	if want := str(seal["roots_sha256"]); want != "" {
+		plan, err := os.ReadFile(filepath.Join(folder, rootsFile))
+		if err != nil {
+			add("provenance/roots.json is missing")
+		} else if SHA256(plan) != want {
+			add("provenance/roots.json: does not match SEAL.json")
+		} else if _, err := RootsPlan(plan); err != nil {
+			add("provenance/roots.json: %v", err)
+		}
+	}
 	if want := str(seal["archive_sha256"]); want != "" && SHA256(readOr(filepath.Join(folder, archiveFile))) != want {
 		add("pipeline.tar.gz: does not match SEAL.json")
 	}
@@ -649,4 +676,43 @@ func AuditorLine(auditor map[string]any) string {
 		return "on " + line
 	}
 	return who + " on " + line
+}
+
+// RootsPlan is the plan for the seal from what `codeflower-roots tree --json`
+// prints: the ideas, each with its id, title, status, what it builds on and
+// needs, todos, files, conclusion and comments, as canonical JSON. The chats
+// that worked on an idea are left out: their session ids mean nothing to a
+// reader. It is nil for a map with no ideas, and fails on anything that is
+// not a map of ideas.
+func RootsPlan(raw []byte) ([]byte, error) {
+	var tree struct {
+		Ideas []map[string]any `json:"ideas"`
+	}
+	if err := json.Unmarshal(raw, &tree); err != nil {
+		return nil, fmt.Errorf("not a map of ideas: %w", err)
+	}
+	if tree.Ideas == nil {
+		return nil, errors.New("not a map of ideas: no ideas")
+	}
+	if len(tree.Ideas) == 0 {
+		return nil, nil
+	}
+	keep := []string{"id", "title", "status", "from", "needs", "todos", "files", "conclusion", "comments", "created", "updated"}
+	ideas := make([]any, 0, len(tree.Ideas))
+	for _, idea := range tree.Ideas {
+		if _, ok := idea["id"].(float64); !ok {
+			return nil, errors.New("not a map of ideas: an idea has no id")
+		}
+		if title, _ := idea["title"].(string); strings.TrimSpace(title) == "" {
+			return nil, fmt.Errorf("not a map of ideas: idea %v has no title", idea["id"])
+		}
+		out := map[string]any{}
+		for _, key := range keep {
+			if value, ok := idea[key]; ok {
+				out[key] = value
+			}
+		}
+		ideas = append(ideas, out)
+	}
+	return Canonical(map[string]any{"ideas": ideas})
 }

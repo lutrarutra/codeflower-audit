@@ -37,6 +37,8 @@ of every earlier format version, and a change to a format raises its version.
 
 - `audit.schema.json`: the schema of `audit.json` (published at https://docs.codeflower.app/schema/audit.json)
 - `skill/references/rubric.md`: the scales and vocabularies, which `facts.go` and `rubric.go` apply
+- `provenance/roots.json` (optional, `roots_sha256` in `SEAL.json`): the plan the auditor kept in code
+  flower's Roots, as `codeflower-audit seal` reads it from `codeflower-roots tree --json`, without the chats
 - `storyteller_scripts.json`: the sha256 of every script storyteller inlines in reports, the only code
   an audit report may run (`make storyteller-scripts` adds a storyteller release's)
 
