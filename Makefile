@@ -11,7 +11,7 @@ go-test:
 
 # The gatherer's tests need Python with PyYAML: uv, or CODEFLOWER_AUDIT_PYTHON.
 gather-test:
-	node --test test/
+	node --test test/*.test.js
 
 build:
 	go build -trimpath -ldflags "-X main.version=$(VERSION)" -o build/codeflower-audit ./cmd/codeflower-audit

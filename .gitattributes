@@ -1,0 +1,2 @@
+# LF everywhere: the tests edit test data by exact text, and seals hash bytes.
+* text=auto eol=lf

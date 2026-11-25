@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -207,6 +208,9 @@ func writeArchive(t *testing.T, path string, files map[string]string) {
 // fakeBridge answers the transcript request on a show socket.
 func fakeBridge(t *testing.T, records []map[string]any) (string, *[]map[string]any) {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the show socket is the sandbox's, on Linux")
+	}
 	dir, err := os.MkdirTemp("/tmp", "cfa")
 	if err != nil {
 		t.Fatal(err)
@@ -420,6 +424,9 @@ func TestNormalizeDOI(t *testing.T) {
 }
 
 func TestScoreRecordsTheAgentModelAndResourcesItself(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("score records the sandbox's agent and resources, on Linux")
+	}
 	dir := copyDir(t, "testdata/good")
 	sessions := t.TempDir()
 	os.WriteFile(filepath.Join(sessions, "s1.json"), []byte(`{"agent":"Claude Code","model":"Opus 5.5","turn":true}`), 0o644)
