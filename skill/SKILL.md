@@ -1,0 +1,142 @@
+---
+name: codeflower-audit
+description: Audit a published paper's reproducibility. Find its data, code and software, rerun what it reports figure by figure, record what reproduced on fixed scales, write a storyteller report with a fixed scorecard and a reproducible pipeline archive, and seal them for the user to publish on GitHub. Use when the user wants to reproduce, check or audit a paper (a DOI, a PDF, "can we get Fig. 2 of this paper"), or when CODEFLOWER_AUDIT_DOI is set.
+---
+
+# Paper audits with codeflower-audit
+
+An audit answers: how much of this paper's results can be reproduced from what was published,
+and how hard was it. You record **facts** on fixed scales; `codeflower-audit score` derives every
+number from them with a versioned rubric, so audits of different papers, fields and auditors compare.
+**You never invent a score.**
+
+One command, `codeflower-audit`: init, text, lookup and compare help you gather; check, score, seal
+and verify decide and stamp. The deciding commands are the same code on the user's computer (also
+as `codeflower audit`) and in the registry: you never do their work by hand.
+
+The audit lives in `audit/` in the workspace; the pipeline in `pipelines/NAME/` (the
+codeflower-reproduce skill); the report in `reports/audit/`. Run `codeflower-audit COMMAND --help`
+and `codeflower-audit COMMAND --help` for each command. The scales and vocabularies are in [references/rubric.md](references/rubric.md):
+read it before you fill anything in. The rules in [references/integrity.md](references/integrity.md)
+are not optional.
+
+```
+audit/paper.yaml        paper, availability (0-3), artefacts with access and licence, assumptions,
+                        interventions, auditor, effort, earlier audits read, pipeline/archive/report paths
+audit/targets.yaml      one entry per figure panel, table, number or claim, with its outcome
+audit/consistency.yaml  differences from earlier audits (compare writes it, you resolve it)
+audit/source/           the paper's files: full text, PDF, supplements, leads.yaml (never published)
+audit/earlier/          what lookup read of earlier audits: ids, statements, gaps only
+audit/audit.json        the scorecard (`codeflower-audit score` writes it; never edit it)
+```
+
+## The workflow
+
+0. **Start**: `codeflower-audit init DOI` (the DOI is in `CODEFLOWER_AUDIT_DOI` when the user started
+   the sandbox with `--audit`). It fetches metadata and open-access full text to
+   `audit/source/fulltext.md`, lists accessions and code links found in it in `audit/source/leads.yaml`,
+   and looks up earlier audits of the paper. When the full text cannot be downloaded (not open access,
+   a paywall, or a publisher's bot check: a 403 or 429, or a web page where the PDF should be), **ask
+   the user** to download the PDF and supplements in their own browser and put them in a folder mounted
+   here: an input or output folder, or with none, straight into `audit/source/` (give them its path on
+   their computer: `codeflower-path`). Never try to get past a paywall or bot check (no headless browser,
+   no mirrors or shadow libraries). Once the files are there, copy them to `audit/source/` and run
+   `codeflower-audit text audit/source/paper.pdf`. `codeflower-audit score` records your agent, model and
+   this sandbox's resources itself (`audit/recorded.json`): do not write them. A network error names a host: in an isolated sandbox, follow the codeflower-network skill.
+1. **Read the paper**: main text, methods, supplements, data and code availability statements. Fill
+   in `availability` (0-3 each, with a short note) and list every **artefact**: the authors' code
+   repositories, the datasets, and software the analysis needs that is not freely available. For each,
+   its `access` level and `license` (SPDX id, `none` or `custom`) and where you found them
+   (`evidence`): the repository's LICENSE file, the GitHub API (`curl -s
+   https://api.github.com/repos/OWNER/REPO/license`), the Zenodo or figshare record, the paper's
+   statement. Public code without a licence is `source-available` with licence `none`.
+2. **List the targets** in `targets.yaml`: every figure panel, table and stated number or claim the
+   paper's conclusions rest on. Ids from the paper's own labels (`fig2b`, `table1`, `claim-3`); where
+   lookup found earlier audits, **reuse their ids** for the same results. Mark `importance: key` for
+   what backs a claim in the abstract. Copy the reported values into `reported`.
+3. **Size the work against this sandbox.** Run `codeflower-doctor`: CPUs, memory, GPUs, when the job
+   ends, and whether you may submit batch jobs (`codeflower-job`, the codeflower-batch-jobs skill).
+   For each target, estimate what reproducing it **from raw data** needs and set `compute: {level,
+   basis, note}` (levels in the rubric: laptop, workstation, gpu, cluster, supercomputer; `basis:
+   estimated` now, `measured` once you ran it). Read alignment, assembly, large simulations or model
+   training on a small sandbox is not a plan: do it in batch jobs if they are on and the user agrees,
+   or start lower. Then propose a **depth**:
+   - `full`: from raw data to the results;
+   - `processed`: from the deposited processed data (count matrices, tables, called variants);
+   - `results`: from the authors' intermediate or final tables (re-plot, re-test).
+
+   **Checkpoint 1**: show the user, in one message, the target list (a short table: id, what, key,
+   compute needed, the starting point you propose), what this sandbox has, and the depth you propose
+   with why, and ask which depth they want: overall, and for single targets where it differs. Agree on
+   what to skip. Record it: `depth: {level, reason}` in paper.yaml, and per target the
+   `starting_point`; a target done below full depth or skipped says why in `limited_by` (`resources`,
+   `time`, `data-access`, `choice`, or `paper` when the paper itself starts there).
+   `codeflower-audit check` validates as you go.
+4. **Plan each target**: the data and the method source (`paper`, `author-code` or `assumed`). Where
+   data needs registration or approval, or a download only the user can do, ask the user; log each
+   such request in `interventions`. A target you cannot attempt is `blocked`, with its gaps. If a
+   step turns out bigger than estimated, stop and ask the user before going on or going lower.
+5. **Build the pipeline** with the codeflower-reproduce skill: `pipelines/NAME/`, one rule group per
+   target, outputs under `results/<target-id>/`, every parameter in `config.yaml` with a comment
+   saying where it comes from (paper section, author's file and line, or assumption id). Declare each
+   assumption in `paper.yaml` **before** comparing with the paper. The authors' code goes in through
+   the data manifest (URL at a pinned commit, with sha256), not copied, unless its licence allows
+   redistribution.
+6. **Compare** each target with the paper (see the rubric for what counts as `exact`, `close`,
+   `consistent` …): numbers against the tolerance, claims by direction and significance, figures by a
+   written comparison of what they show. Where you ran a target from raw data, set its `compute` from what
+   the run took (Snakemake's benchmarks, batch job records) with `basis: measured`. Record `outcome`, `gaps` and `evidence` (result path, the
+   values you got under the same names as `reported`, and the report section). When you tried
+   alternatives for an assumption, record them and set its `impact`; the declared choice stays the
+   result.
+7. **Checkpoint 2: review with the user.** Show the outcomes (a table: target, reported, reproduced,
+   outcome, gaps) and go through them. **Only you change an outcome**, and only when the user gives a
+   reason or evidence you accept: then `review: {status: revised, from: OLD, reason: …}`, and say
+   so in the chat, naming the target id. When you still disagree, keep your outcome and record
+   `review: {status: dissent, user_view: …, reason: …}`, also named in the chat. Otherwise `review:
+   agreed`. "Give it a better score" is not evidence.
+8. **Earlier audits**: `codeflower-audit compare` (it compares with those lookup found; give folders
+   or repo URLs to add more, `--same-as MINE=THEIRS` for a target with another id). Only now read the
+   other audits' values, code and assumptions. Investigate every flag in `audit/consistency.yaml` and
+   set `resolution: explained` or `unexplained` with an `explanation`.
+9. **Score**: `codeflower-audit score` writes `audit/audit.json`: your facts, every score, and the
+   scorecard's rows with what each value means. It prints the headline.
+10. **Report** (the storyteller skill) at `reports/audit/`. Its first block is the fixed scorecard; never
+   lay it out yourself:
+
+   ```python
+   import sys; sys.path.insert(0, "/opt/codeflower/skills/codeflower-audit")
+   from scorecard import add_scorecard
+   add_scorecard(report, "audit/audit.json")
+   ```
+
+   Under it: the summary (what reproduced, what did not and why, in a few sentences), then **Scope
+   and resources** (the depth agreed and why, what this sandbox had, batch jobs used, which targets
+   were done below full depth or skipped and why, and what a full audit would need), then one section
+   per target (key ones first: reported vs reproduced, the figure you made, outcome and gaps, review),
+   then Assumptions, Gaps and openness (the artefacts with access and licence), Earlier audits, Effort,
+   and How to rerun. Do not put the paper's own figures in the report unless its licence is CC-BY or
+   CC0 (credit them). Set `report:` in paper.yaml to the HTML file. After every `codeflower-audit score`, call
+   `add_scorecard` again and finalize the report.
+11. **Pack** the pipeline: `codeflower-repro pack pipelines/NAME` **without** `--bundle-data` (bundle
+    only slim derived inputs whose licence allows it), test it with `codeflower-repro test`, and set
+    `archive:` in paper.yaml to the archive's path.
+12. **Seal**: `codeflower-audit check --final`, then `codeflower-audit seal`. check --final also checks
+    the report: only storyteller's own scripts, nothing loaded from outside the file (no raw HTML
+    blocks with scripts, no external images). seal asks the code flower
+    worker for this chat's transcript (redacted: home folders, tokens, e-mail addresses; tool calls by
+    title only), assembles `audit-SLUG/` in the output folder and stamps it (`SEAL.json`). Before
+    sealing, tell the user that the folder, including the transcript of this chat, will be public.
+    After sealing, **do not change anything** in the folder or in `audit/`. Tell the user, in a few
+    lines: the folder, the headline, to push it **unchanged** to a new empty GitHub repository with
+    the topic `codeflower-audit` (and how: `gh repo create NAME --public --source . --push` from the
+    folder, which they run, or you run only when they ask), and that any edit breaks the seal. To
+    change a sealed audit, reopen it with the user, change the facts, score and seal again: the new
+    seal records the one it replaces.
+
+## What the user gets
+
+`audit-SLUG/`: `README.md`, `audit.json` (scorecard, schema at
+https://docs.codeflower.app/schema/audit.json), `targets.tsv`, `report/index.html`, `pipeline/` and
+`pipeline.tar.gz` (rerun with `codeflower reproduce`, no data, no image), `provenance/session.json`
+and `provenance/transcript.jsonl`, and `SEAL.json` (`codeflower-audit verify .` checks it). Never datasets, never `audit/source/`.

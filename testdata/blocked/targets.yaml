@@ -1,0 +1,3 @@
+- {id: fig2a, kind: figure, where: Fig. 2A, statement: survival curves differ, importance: key, outcome: blocked, gaps: [data-controlled-access, proprietary-software-required], compute: {level: workstation, basis: estimated}, review: agreed}
+- {id: fig2b, kind: figure, where: Fig. 2B, statement: hazard ratio 1.8, importance: key, outcome: failed, starting_point: reported-values, method_source: assumed, assumptions: [A1], gaps: [parameter-unspecified], limited_by: data-access, compute: {level: laptop, basis: estimated}, review: agreed}
+- {id: table2, kind: table, where: Table 2, statement: cohort summary, importance: supporting, outcome: skipped, limited_by: choice, review: agreed}

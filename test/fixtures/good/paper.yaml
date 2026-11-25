@@ -1,0 +1,23 @@
+audit: 1
+doi: 10.1234/example.2021.001
+audited: '2026-11-24'
+title: Single-cell atlas of an example tissue
+authors: [Ada Example, Bo Sample]
+year: 2021
+journal: Example Biology
+license: CC-BY-4.0
+availability: {data: 3, code: 2, environment: 1, methods: 2, notes: {code: 'scripts on GitHub, no environment file'}}
+depth: {level: processed, reason: 'raw reads need alignment, about 200 core-hours; the sandbox had 2 CPUs and no batch jobs'}
+artefacts:
+  - {id: repo, kind: code, name: example/atlas, url: 'https://github.com/example/atlas', access: open-source, license: MIT, evidence: LICENSE file in the repo}
+  - {id: geo, kind: data, name: GSE000001, url: 'https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE000001', access: open, license: none, evidence: GEO record}
+assumptions:
+  - {id: A1, what: 2000 highly variable genes, why: the paper does not say how many, alternatives_tried: [1000, 3000], impact: minor}
+interventions:
+  - {kind: download, what: the user downloaded the supplement table by hand}
+auditor: {agent: claude, model: claude-opus-5-5}
+effort: {wall_hours: 2.5}
+independence: {earlier: []}
+pipeline: pipelines/atlas
+archive: null
+report: null

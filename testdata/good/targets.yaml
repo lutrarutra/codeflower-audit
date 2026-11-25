@@ -1,0 +1,40 @@
+- id: fig1b
+  kind: figure
+  where: Fig. 1B
+  statement: 8 clusters in the UMAP
+  importance: key
+  reported: {clusters: 8}
+  starting_point: processed
+  method_source: author-code
+  outcome: exact
+  limited_by: resources
+  compute: {level: cluster, basis: estimated}
+  evidence: {path: results/fig1b/clusters.tsv, values: {clusters: 8}}
+  review: agreed
+- id: table1
+  kind: table
+  where: Table 1
+  statement: cell counts per cluster
+  importance: key
+  reported: {total: 2700}
+  tolerance: {relative: 0.05}
+  tolerance_reason: clustering is stochastic across library versions
+  starting_point: processed
+  method_source: assumed
+  assumptions: [A1]
+  outcome: close
+  limited_by: resources
+  compute: {level: workstation, basis: measured}
+  evidence: {path: results/table1/counts.tsv, values: {total: 2638}}
+  review: {status: revised, from: consistent, reason: the user pointed out the 5% tolerance is stated in the methods}
+- id: claim-1
+  kind: claim
+  where: Results, p. 4
+  statement: cluster 3 is enriched for CD8 T cells (p < 0.01)
+  importance: supporting
+  starting_point: processed
+  method_source: paper
+  outcome: consistent
+  limited_by: resources
+  evidence: {values: {p: 0.03}}
+  review: {status: dissent, user_view: inconsistent, reason: the user reads p = 0.03 as a failed claim}

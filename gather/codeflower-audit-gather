@@ -1,0 +1,598 @@
+#!/opt/conda/bin/python3
+"""Paper audits, the agent's helpers: find the paper, its earlier audits, and the differences.
+
+An audit lives in audit/ in the workspace:
+
+  audit/paper.yaml        the paper, its availability scales, artefacts (code, data, software) with
+                          access and licence, assumptions, interventions, effort, earlier audits read
+  audit/targets.yaml      every figure panel, table, number or claim checked, with its outcome
+  audit/consistency.yaml  differences from earlier audits of the paper (compare writes it)
+  audit/source/           the paper's own files (never published)
+  audit/earlier/          what lookup read of earlier audits (target ids, statements and gaps only)
+
+This script gathers: init, text, lookup and compare, which `codeflower-audit` passes to it.
+Everything that decides or stamps is `codeflower-audit` itself (check, score, seal, verify), the same
+code on the user's computer and in the registry: it validates the facts, derives the scores with the
+rubric into audit/audit.json, checks the report, and seals the public folder.
+"""
+
+import argparse
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+AUDIT = 1
+AUDIT_DIR = Path("audit")
+AVAILABILITY = ("data", "code", "environment", "methods")
+NOT_ATTEMPTED = ("blocked", "skipped")
+RESOLUTIONS = ("explained", "unexplained")
+DEFAULT_RELATIVE_TOLERANCE = 0.01
+DOI = re.compile(r"^10\.\d{4,9}/\S+$")
+
+CROSSREF = os.environ.get("CODEFLOWER_AUDIT_CROSSREF", "https://api.crossref.org")
+OPENALEX = os.environ.get("CODEFLOWER_AUDIT_OPENALEX", "https://api.openalex.org")
+EUROPEPMC = os.environ.get("CODEFLOWER_AUDIT_EUROPEPMC", "https://www.ebi.ac.uk/europepmc/webservices/rest")
+GITHUB_API = os.environ.get("CODEFLOWER_AUDIT_GITHUB_API", "https://api.github.com")
+GITHUB_RAW = os.environ.get("CODEFLOWER_AUDIT_GITHUB_RAW", "https://raw.githubusercontent.com")
+USER_AGENT = "codeflower-audit"
+
+
+class Failure(Exception):
+    def __init__(self, message, status=1):
+        super().__init__(message)
+        self.status = status
+
+
+# --- files ----------------------------------------------------------------------------------------
+
+def yaml_module():
+    try:
+        import yaml
+    except ImportError:
+        import glob
+        # The image has PyYAML in Snakemake's venv, not in the conda base.
+        sys.path.extend(glob.glob("/opt/codeflower/snakemake/lib/python3*/site-packages"))
+        try:
+            import yaml
+        except ImportError:
+            raise Failure("PyYAML is missing: run this in a code flower sandbox")
+    return yaml
+
+
+def read_yaml(path, default=None):
+    if not path.is_file():
+        if default is not None:
+            return default
+        raise Failure(f"{path} is missing: start the audit with `codeflower-audit init DOI`")
+    try:
+        data = yaml_module().safe_load(path.read_text())
+    except Exception as error:
+        raise Failure(f"{path} is not valid YAML: {error}")
+    return default if data is None and default is not None else data
+
+
+def write_yaml(path, data, header=""):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = yaml_module().safe_dump(data, sort_keys=False, allow_unicode=True, width=100)
+    path.write_text(header + text)
+
+
+# --- the web --------------------------------------------------------------------------------------
+
+def fetch(url, accept="application/json", timeout=60):
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.read()
+    except urllib.error.HTTPError as error:
+        raise Failure(f"{url}: HTTP {error.code}")
+    except (urllib.error.URLError, OSError) as error:
+        raise Failure(f"{url}: {getattr(error, 'reason', error)} (is the host on the sandbox's allowlist? "
+                      "see the codeflower-network skill)")
+
+
+def fetch_json(url):
+    try:
+        return json.loads(fetch(url))
+    except json.JSONDecodeError:
+        raise Failure(f"{url} did not return JSON")
+
+
+def normalize_doi(text):
+    doi = text.strip()
+    doi = re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", doi, flags=re.I)
+    doi = doi.strip().rstrip(".").lower()
+    if not DOI.match(doi):
+        raise Failure(f"{text!r} is not a DOI (10.NNNN/…)")
+    return doi
+
+
+def doi_slug(doi):
+    return re.sub(r"[^a-z0-9]+", "-", doi.lower()).strip("-")[:80]
+
+
+# --- paper text -----------------------------------------------------------------------------------
+
+def jats_to_markdown(xml_text):
+    """Europe PMC's JATS XML as Markdown: title, abstract, sections, figure and table captions."""
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(xml_text)
+
+    def text_of(node):
+        return re.sub(r"\s+", " ", "".join(node.itertext())).strip()
+
+    lines = []
+    title = root.find(".//article-meta/title-group/article-title")
+    if title is not None:
+        lines += [f"# {text_of(title)}", ""]
+    abstract = root.find(".//article-meta/abstract")
+    if abstract is not None:
+        lines += ["## Abstract", "", text_of(abstract), ""]
+
+    def walk(node, depth):
+        for child in node:
+            tag = child.tag
+            if tag == "sec":
+                heading = child.find("title")
+                if heading is not None:
+                    lines.extend(["#" * min(depth, 6) + " " + text_of(heading), ""])
+                walk(child, depth + 1)
+            elif tag == "p":
+                lines.extend([text_of(child), ""])
+            elif tag in ("fig", "table-wrap"):
+                label = child.find("label")
+                caption = child.find("caption")
+                name = text_of(label) if label is not None else ("Figure" if tag == "fig" else "Table")
+                lines.extend([f"> **{name}.** {text_of(caption) if caption is not None else ''}", ""])
+            elif tag in ("list",):
+                for item in child.iter("list-item"):
+                    lines.append(f"- {text_of(item)}")
+                lines.append("")
+            else:
+                walk(child, depth)
+
+    body = root.find(".//body")
+    if body is not None:
+        walk(body, 2)
+    back = root.find(".//back")
+    if back is not None:
+        for sec in back.iter("sec"):
+            heading = sec.find("title")
+            if heading is not None:
+                lines += [f"## {text_of(heading)}", ""]
+            for p in sec.findall("p"):
+                lines += [text_of(p), ""]
+        for note in back.iter("notes"):
+            lines += [text_of(note), ""]
+    return "\n".join(lines).strip() + "\n"
+
+
+def pdf_to_text(path):
+    try:
+        import pypdfium2 as pdfium
+    except ImportError:
+        raise Failure("pypdfium2 is missing: install it in the project environment or extract the text yourself")
+    document = pdfium.PdfDocument(str(path))
+    pages = []
+    for index in range(len(document)):
+        page = document[index]
+        text = page.get_textpage().get_text_range()
+        pages.append(f"<!-- page {index + 1} -->\n{text.strip()}\n")
+    return "\n".join(pages)
+
+
+LEADS = {
+    "geo": r"\bGSE\d{3,}\b",
+    "sra": r"\b(?:SRP|SRR|SRX|PRJNA|PRJEB|ERP|ERR)\d{4,}\b",
+    "arrayexpress": r"\bE-[A-Z]{4}-\d+\b",
+    "ega": r"\bEGA[SD]\d{8,}\b",
+    "dbgap": r"\bphs\d{6}(?:\.v\d+\.p\d+)?\b",
+    "pride": r"\bPXD\d{6}\b",
+    "zenodo": r"\b10\.5281/zenodo\.\d+\b",
+    "figshare": r"\b10\.6084/m9\.figshare\.\d+(?:\.v\d+)?\b",
+    "dryad": r"\b10\.5061/dryad\.[a-z0-9]+\b",
+    "github": r"https?://github\.com/[\w.-]+/[\w.-]+",
+    "gitlab": r"https?://gitlab\.com/[\w./-]+",
+    "codeocean": r"https?://codeocean\.com/[\w./-]+",
+    "bitbucket": r"https?://bitbucket\.org/[\w.-]+/[\w.-]+",
+}
+
+
+def find_leads(text):
+    leads = {}
+    for name, pattern in LEADS.items():
+        found = sorted({match.rstrip(".,);") for match in re.findall(pattern, text)})
+        if found:
+            leads[name] = found
+    return leads
+
+
+def load(audit_dir):
+    paper = read_yaml(audit_dir / "paper.yaml")
+    targets = read_yaml(audit_dir / "targets.yaml", default=[])
+    consistency = read_yaml(audit_dir / "consistency.yaml", default={})
+    if not isinstance(paper, dict):
+        raise Failure(f"{audit_dir / 'paper.yaml'} is not a mapping")
+    if not isinstance(targets, list):
+        raise Failure(f"{audit_dir / 'targets.yaml'} is not a list of targets")
+    return paper, targets, consistency or {}
+
+
+# --- earlier audits ---------------------------------------------------------------------------------
+
+def audit_json_url(source):
+    """The audit.json of an earlier audit given as a folder, a file, a GitHub repo or a URL."""
+    path = Path(source)
+    if path.is_dir():
+        return path / "audit.json"
+    if path.is_file():
+        return path
+    match = re.match(r"^https?://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", source)
+    if match:
+        return f"{GITHUB_RAW}/{match.group(1)}/{match.group(2)}/HEAD/audit.json"
+    if re.match(r"^https?://", source):
+        return source
+    raise Failure(f"{source}: not a folder, audit.json, GitHub repository or URL")
+
+
+def read_earlier(source):
+    location = audit_json_url(source)
+    if isinstance(location, Path):
+        try:
+            return json.loads(location.read_text())
+        except (OSError, json.JSONDecodeError) as error:
+            raise Failure(f"{location}: {error}")
+    return fetch_json(location)
+
+
+def github_search(doi):
+    query = urllib.parse.quote(f'"{doi}" topic:codeflower-audit in:readme,description')
+    try:
+        found = fetch_json(f"{GITHUB_API}/search/repositories?q={query}&per_page=20")
+    except Failure as error:
+        print(f"GitHub search skipped: {error}", file=sys.stderr)
+        return []
+    return [item["html_url"] for item in found.get("items", []) if item.get("html_url")]
+
+
+def registry_attempts(doi):
+    registry = os.environ.get("CODEFLOWER_AUDIT_REGISTRY")
+    if not registry:
+        return []
+    url = f"{registry.rstrip('/')}/api/papers/{urllib.parse.quote(doi, safe='')}.json"
+    try:
+        found = fetch_json(url)
+    except Failure as error:
+        print(f"Registry lookup skipped: {error}", file=sys.stderr)
+        return []
+    return [a.get("audit_url") or a.get("repo") for a in found.get("attempts", []) if a.get("audit_url") or a.get("repo")]
+
+
+def blind_view(earlier, source):
+    """What an audit may read of an earlier one before its own run: ids, statements and gaps."""
+    return {
+        "source": source,
+        "doi": (earlier.get("paper") or {}).get("doi"),
+        "audited": earlier.get("audited"),
+        "targets": [
+            {k: t.get(k) for k in ("id", "kind", "where", "statement", "importance", "gaps") if t.get(k) is not None}
+            for t in earlier.get("targets", [])
+        ],
+    }
+
+
+def numeric_values(target):
+    values = (target.get("evidence") or {}).get("values") or {}
+    out = {}
+    for name, value in values.items() if isinstance(values, dict) else []:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            out[str(name)] = float(value)
+    return out
+
+
+def tolerance_of(target):
+    tolerance = target.get("tolerance")
+    if isinstance(tolerance, dict):
+        if "relative" in tolerance:
+            return ("relative", float(tolerance["relative"]))
+        if "absolute" in tolerance:
+            return ("absolute", float(tolerance["absolute"]))
+    return ("relative", DEFAULT_RELATIVE_TOLERANCE)
+
+
+def within(a, b, tolerances):
+    for kind, amount in tolerances:
+        if kind == "absolute" and abs(a - b) <= amount:
+            return True
+        if kind == "relative" and abs(a - b) <= amount * max(abs(a), abs(b), 1e-12):
+            return True
+    return False
+
+
+OUTCOME_CLASS = {"exact": "reproduced", "close": "reproduced", "consistent": "consistent",
+                 "inconsistent": "inconsistent", "failed": "failed"}
+
+
+def compare_targets(mine, theirs, attempt, same_as):
+    """Flags for one earlier audit: the targets both attempted whose outcome or values differ."""
+    flags, summary = [], {"agree": 0, "disagree-outcome": 0, "disagree-values": 0, "not-compared": 0,
+                          "only-here": 0, "only-there": 0}
+    their_by_id = {t.get("id"): t for t in theirs}
+    matched = set()
+    for target in mine:
+        their_id = same_as.get(target["id"], target["id"])
+        other = their_by_id.get(their_id)
+        if other is None:
+            summary["only-here"] += 1
+            continue
+        matched.add(their_id)
+        a, b = target.get("outcome"), other.get("outcome")
+        if a in NOT_ATTEMPTED or b in NOT_ATTEMPTED or a is None or b is None:
+            summary["not-compared"] += 1
+            continue
+        context = {
+            "outcomes": [a, b],
+            "starting_points": [target.get("starting_point"), other.get("starting_point")],
+            "method_sources": [target.get("method_source"), other.get("method_source")],
+        }
+        if OUTCOME_CLASS.get(a) != OUTCOME_CLASS.get(b):
+            summary["disagree-outcome"] += 1
+            flags.append({"target": target["id"], "attempt": attempt, "kind": "disagree-outcome", **context})
+            continue
+        ours, others = numeric_values(target), numeric_values(other)
+        differing = sorted(name for name in set(ours) & set(others)
+                           if not within(ours[name], others[name], [tolerance_of(target), tolerance_of(other)]))
+        if differing and OUTCOME_CLASS.get(a) in ("reproduced", "consistent"):
+            summary["disagree-values"] += 1
+            flags.append({"target": target["id"], "attempt": attempt, "kind": "disagree-values",
+                          "values": {name: [ours[name], others[name]] for name in differing}, **context})
+            continue
+        summary["agree"] += 1
+    summary["only-there"] = sum(1 for t in theirs if t.get("id") not in matched)
+    return flags, summary
+
+
+# --- commands ---------------------------------------------------------------------------------------
+
+def command_init(args):
+    doi = normalize_doi(args.doi)
+    audit_dir = Path(args.dir)
+    if (audit_dir / "paper.yaml").exists() and not args.force:
+        raise Failure(f"{audit_dir / 'paper.yaml'} exists: this workspace already audits a paper (--force to start over)")
+    source = audit_dir / "source"
+    source.mkdir(parents=True, exist_ok=True)
+    paper = {"audit": AUDIT, "doi": doi, "audited": date.today().isoformat()}
+    notes = []
+    try:
+        work = fetch_json(f"{CROSSREF}/works/{urllib.parse.quote(doi)}").get("message", {})
+        paper["title"] = re.sub(r"<[^>]+>", "", " ".join(work.get("title") or [])).strip() or None
+        paper["authors"] = [" ".join(filter(None, [a.get("given"), a.get("family")])) for a in work.get("author", [])[:20]]
+        issued = (work.get("issued") or {}).get("date-parts") or [[None]]
+        paper["year"] = issued[0][0]
+        paper["journal"] = " ".join(work.get("container-title") or []) or None
+        licenses = [entry.get("URL") for entry in work.get("license") or [] if entry.get("URL")]
+        if licenses:
+            paper["license"] = licenses[0]
+    except Failure as error:
+        notes.append(f"Crossref: {error}")
+    openalex = {}
+    try:
+        openalex = fetch_json(f"{OPENALEX}/works/doi:{urllib.parse.quote(doi)}")
+        location = openalex.get("best_oa_location") or {}
+        paper["url"] = (openalex.get("open_access") or {}).get("oa_url") or location.get("landing_page_url")
+        if location.get("license"):
+            paper["license"] = location["license"]
+        if not paper.get("title"):
+            paper["title"] = openalex.get("title")
+    except Failure as error:
+        notes.append(f"OpenAlex: {error}")
+    fulltext = None
+    pmcid = ((openalex.get("ids") or {}).get("pmcid") or "").rsplit("/", 1)[-1]
+    if pmcid:
+        try:
+            xml = fetch(f"{EUROPEPMC}/{pmcid}/fullTextXML", accept="application/xml")
+            (source / "fulltext.xml").write_bytes(xml)
+            fulltext = jats_to_markdown(xml.decode("utf-8", errors="replace"))
+            paper["sources"] = [{"path": str(source / "fulltext.xml"), "from": f"Europe PMC {pmcid}"}]
+        except Exception as error:
+            notes.append(f"Europe PMC full text: {error}")
+    if fulltext is None:
+        pdf_url = (openalex.get("best_oa_location") or {}).get("pdf_url")
+        if pdf_url:
+            try:
+                data = fetch(pdf_url, accept="application/pdf")
+                if not data.lstrip().startswith(b"%PDF"):
+                    # A publisher's login, cookie or bot-check page instead of the PDF.
+                    raise Failure(f"{pdf_url} sent a web page, not the PDF (a paywall or bot check)")
+                (source / "paper.pdf").write_bytes(data)
+                fulltext = pdf_to_text(source / "paper.pdf")
+                paper["sources"] = [{"path": str(source / "paper.pdf"), "from": pdf_url}]
+            except Failure as error:
+                notes.append(f"PDF: {error}")
+    if fulltext is not None:
+        (source / "fulltext.md").write_text(fulltext)
+        leads = find_leads(fulltext)
+        write_yaml(source / "leads.yaml", leads,
+                   "# Accessions, data DOIs and code links found in the text: leads to check, not facts.\n")
+    paper.update({
+        "availability": {scale: None for scale in AVAILABILITY} | {"notes": {}},
+        "artefacts": [],
+        "assumptions": [],
+        "interventions": [],
+        "auditor": {"agent": os.environ.get("CODEFLOWER_AGENT_NAME"), "model": None},
+        "effort": {},
+        "independence": {"earlier": []},
+        "pipeline": None,
+        "archive": None,
+        "report": None,
+    })
+    paper = {k: v for k, v in paper.items() if v is not None or k in ("pipeline", "archive", "report")}
+    write_yaml(audit_dir / "paper.yaml", paper, f"# Audit of doi:{doi}. Scales and vocabularies: the codeflower-audit skill's rubric.\n")
+    if not (audit_dir / "targets.yaml").exists():
+        (audit_dir / "targets.yaml").write_text(
+            "# One entry per figure panel, table, number or claim checked. See the rubric.\n[]\n")
+    print(f"Started the audit of doi:{doi} in {audit_dir}/")
+    print(f"  {paper.get('title') or '(no title found)'}")
+    if fulltext is not None:
+        print(f"  full text: {source / 'fulltext.md'}; leads: {source / 'leads.yaml'}")
+    else:
+        print(f"  The full text could not be downloaded (not open access, or the publisher blocks downloads).\n"
+              f"  Ask the user to download the PDF and its supplements in their own browser and put them in a\n"
+              f"  folder mounted here ({upload_hint()}). Then copy them to {source}/ and run\n"
+              f"  `codeflower-audit text {source}/paper.pdf`. Do not try to get past paywalls or bot checks.")
+    for note in notes:
+        print(f"  note: {note}")
+    if not args.no_lookup:
+        lookup(doi, audit_dir, args.source or [])
+
+
+def upload_hint():
+    """Where the user can put files the sandbox then sees: an input or output folder, else the workspace."""
+    folders = []
+    for root in ("/data/input", "/data/output"):
+        if os.path.isdir(root):
+            folders += sorted(os.path.join(root, name) for name in os.listdir(root) if os.path.isdir(os.path.join(root, name)))
+    if folders:
+        return "one of " + ", ".join(folders[:4]) + "; `codeflower-path` gives their paths on the user's computer"
+    return ("no input folder is mounted: they can put them straight into audit/source/; "
+            "`codeflower-path \"$PWD/audit/source\"` gives its path on the user's computer")
+
+
+def command_text(args):
+    path = Path(args.path)
+    if not path.is_file():
+        raise Failure(f"{path} is missing")
+    if path.suffix.lower() == ".pdf":
+        text = pdf_to_text(path)
+    elif path.suffix.lower() in (".xml", ".nxml"):
+        text = jats_to_markdown(path.read_text(errors="replace"))
+    else:
+        raise Failure("give a PDF or a JATS XML file")
+    out = Path(args.out) if args.out else path.with_suffix(".md")
+    out.write_text(text)
+    leads = find_leads(text)
+    print(f"Wrote {out} ({len(text):,} characters)")
+    for name, found in leads.items():
+        print(f"  {name}: {', '.join(found[:8])}{' …' if len(found) > 8 else ''}")
+
+
+def lookup(doi, audit_dir, sources):
+    sources = list(dict.fromkeys(list(sources) + registry_attempts(doi) + github_search(doi)))
+    earlier_dir = audit_dir / "earlier"
+    paper = read_yaml(audit_dir / "paper.yaml")
+    independence = paper.setdefault("independence", {})
+    read = independence.setdefault("earlier", [])
+    known = {entry.get("source") for entry in read}
+    found = 0
+    for source in sources:
+        try:
+            earlier = read_earlier(source)
+        except Failure as error:
+            print(f"  {source}: {error}", file=sys.stderr)
+            continue
+        if (earlier.get("paper") or {}).get("doi", "").lower() != doi:
+            print(f"  {source}: audits another paper, skipped", file=sys.stderr)
+            continue
+        found += 1
+        name = f"{len(list(earlier_dir.glob('*.yaml'))) + 1:02d}-{doi_slug(source)[-40:]}" if source not in known else None
+        if name:
+            write_yaml(earlier_dir / f"{name}.yaml", blind_view(earlier, source),
+                       "# An earlier audit, as read before this one's own run: ids, statements and gaps only.\n")
+            read.append({"source": source, "file": str(earlier_dir / f"{name}.yaml"),
+                         "read": "ids, statements, gaps", "when": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+            known.add(source)
+        targets = earlier.get("targets", [])
+        print(f"  earlier audit {source}: {len(targets)} targets ({earlier.get('audited', 'undated')})")
+    write_yaml(audit_dir / "paper.yaml", paper)
+    if not found:
+        print("  No earlier audits of this paper found.")
+    else:
+        print("  Adopt their target ids where you check the same result. Their outcomes, values and code "
+              "stay unread until your own run is done (`codeflower-audit compare`).")
+
+
+def command_lookup(args):
+    lookup(normalize_doi(args.doi), Path(args.dir), args.source or [])
+
+
+def command_compare(args):
+    audit_dir = Path(args.dir)
+    paper, targets, consistency = load(audit_dir)
+    same_as = dict(pair.split("=", 1) for pair in args.same_as or [])
+    sources = args.sources or [entry["source"] for entry in (paper.get("independence") or {}).get("earlier", [])]
+    if not sources:
+        print("No earlier audits to compare with (lookup found none; give folders or repos as arguments).")
+    old_flags = {(f.get("target"), f.get("attempt"), f.get("kind")): f for f in consistency.get("flags") or []}
+    attempts, flags = [], []
+    for source in sources:
+        earlier = read_earlier(source)
+        found, summary = compare_targets(targets, earlier.get("targets", []), source, same_as)
+        attempts.append({"source": source, "audited": earlier.get("audited"), "summary": summary,
+                         "auditor": earlier.get("auditor")})
+        for flag in found:
+            old = old_flags.get((flag["target"], flag["attempt"], flag["kind"]), {})
+            for field in ("resolution", "explanation"):
+                if old.get(field):
+                    flag[field] = old[field]
+            flags.append(flag)
+        print(f"{source}: " + ", ".join(f"{n} {k}" for k, n in summary.items() if n))
+    independence = paper.setdefault("independence", {})
+    independence["compared"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    write_yaml(audit_dir / "paper.yaml", paper)
+    write_yaml(audit_dir / "consistency.yaml", {"attempts": attempts, "flags": flags},
+               "# Differences from earlier audits. Investigate each flag: set resolution (explained or\n"
+               "# unexplained) and explanation. compare keeps them when it runs again.\n")
+    open_flags = [f for f in flags if f.get("resolution") not in RESOLUTIONS]
+    for flag in flags:
+        state = flag.get("resolution", "open")
+        print(f"  {flag['target']}: {flag['kind']} {flag['outcomes']} [{state}]")
+    if open_flags:
+        print(f"{len(open_flags)} flag(s) to investigate in {audit_dir / 'consistency.yaml'}")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="codeflower-audit", description=__doc__.split("\n\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    def add(name, function, help_text):
+        sub = commands.add_parser(name, help=help_text, description=help_text)
+        sub.set_defaults(function=function)
+        if name != "text":
+            sub.add_argument("--dir", default=str(AUDIT_DIR), help="the audit folder (default: audit)")
+        return sub
+
+    sub = add("init", command_init, "start an audit: fetch the paper's metadata and open-access text, then look up earlier audits")
+    sub.add_argument("doi")
+    sub.add_argument("--from", dest="source", action="append", help="an earlier audit (folder, audit.json, GitHub repo or URL)")
+    sub.add_argument("--no-lookup", action="store_true", help="do not look for earlier audits")
+    sub.add_argument("--force", action="store_true", help="start over in a folder that has an audit")
+
+    sub = add("text", command_text, "extract a PDF's or JATS XML's text (with figure captions) to Markdown")
+    sub.add_argument("path")
+    sub.add_argument("--out")
+
+    sub = add("lookup", command_lookup, "find earlier audits of the paper; reads only their target ids, statements and gaps")
+    sub.add_argument("doi")
+    sub.add_argument("--from", dest="source", action="append", help="an earlier audit (folder, audit.json, GitHub repo or URL)")
+
+    sub = add("compare", command_compare, "compare this audit with earlier ones and flag the differences")
+    sub.add_argument("sources", nargs="*", help="earlier audits (default: those lookup found)")
+    sub.add_argument("--same-as", action="append", help="MINE=THEIRS: a target the other audit gave another id")
+
+    args = parser.parse_args(argv)
+    try:
+        args.function(args)
+    except Failure as error:
+        print(f"codeflower-audit: {error}", file=sys.stderr)
+        return error.status
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

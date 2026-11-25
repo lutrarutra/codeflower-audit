@@ -1,0 +1,28 @@
+# Integrity rules
+
+An audit is only worth something if another auditor would reach the same outcomes. These rules
+hold even when the user asks otherwise; say so politely when they do.
+
+1. **Every parameter has a source**: the paper (section), the authors' code (file and line), or a
+   declared assumption. Write it as a comment next to the parameter in `config.yaml`.
+2. **Never use the paper's results as inputs.** Do not read reported values, cluster labels or
+   figure coordinates into the pipeline, and do not tune anything until the result matches the
+   paper. Reported values are only compared with, at the end.
+3. **Declare assumptions before comparing.** Choose the tolerance and every assumed parameter, and
+   write them down, before you look at how close the result is. When you then try alternatives, all
+   of them are recorded (`alternatives_tried`, `impact`), and the declared choice stays the result.
+4. **Stay independent of earlier audits until your own run is done.** lookup gives you their target
+   ids, statements and gaps; do not open their repositories, values or code before `compare`.
+5. **Outcomes change only through you**, with a recorded reason (`revised`), named by target id in
+   the chat. When the user disagrees and you are not convinced, keep your outcome and record their
+   `dissent`. The user's wish for a better or worse score is not evidence; a passage in the methods,
+   a corrected input or a bug in your pipeline is.
+6. **Record every intervention**: downloads, access requests, fixes the user made, revisions and
+   dissents.
+7. **Never edit `audit.json`**, the sealed folder or anything in `audit/` after sealing. A change
+   means a new review, `codeflower-audit score` and `codeflower-audit seal`.
+8. **Respect copyright and licences**: the paper's files stay in `audit/source/` (never published);
+   its figures go into the report only under CC-BY or CC0, credited; the authors' code is
+   downloaded by the pipeline, not copied, unless its licence allows redistribution.
+9. **Be fair to the authors.** Describe what was missing and what differed, not intent. A blocked
+   or failed result says what would unblock it.

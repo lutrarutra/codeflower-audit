@@ -1,0 +1,65 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check the tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check that the tag is a version on main
+        run: |
+          [[ "$GITHUB_REF" == refs/tags/v*.*.* ]] || { echo "::error::Run this on a vX.Y.Z tag, not $GITHUB_REF"; exit 1; }
+          git fetch origin main --no-tags
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+
+  ci:
+    name: CI
+    needs: check
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: Publish the GitHub release
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Build the binaries
+        run: make dist VERSION="$GITHUB_REF_NAME"
+
+      - name: Checksums
+        working-directory: build/dist
+        run: sha256sum * > SHA256SUMS
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<NOTES
+          Check a sealed audit folder (a clone of its GitHub repository):
+
+          \`\`\`sh
+          go install github.com/lutrarutra/codeflower-audit/cmd/codeflower-audit@$GITHUB_REF_NAME
+          codeflower-audit verify audit-10-1234-example/
+          \`\`\`
+
+          or download the binary for your system below. The code flower app has the same
+          commands as \`codeflower audit\`.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" build/dist/* --title "codeflower-audit $GITHUB_REF_NAME" --notes-file notes.md --verify-tag

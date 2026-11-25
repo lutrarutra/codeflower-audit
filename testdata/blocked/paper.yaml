@@ -1,0 +1,16 @@
+audit: 1
+doi: 10.1234/example.2019.007
+audited: '2026-11-24'
+title: A proprietary pipeline study
+authors: [Cy Closed]
+year: 2019
+availability: {data: 1, code: 0, environment: 0, methods: 1}
+depth: {level: results, reason: the raw data is under controlled access}
+artefacts:
+  - {id: vendor, kind: software, name: VendorSuite 3, access: proprietary, license: custom, evidence: methods section}
+  - {id: ega, kind: data, name: EGAS00000000001, access: controlled, license: custom, evidence: data availability statement}
+assumptions:
+  - {id: A1, what: default normalisation, why: not described, impact: unknown}
+interventions: []
+auditor: {agent: codex}
+independence: {earlier: []}

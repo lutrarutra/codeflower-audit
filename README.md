@@ -1,0 +1,64 @@
+# codeflower-audit
+
+Paper audits for [code flower](https://docs.codeflower.app): how much of a published paper's results
+reproduce, and how hard that was, recorded on fixed scales and sealed so anyone can check it.
+
+An agent in a code flower sandbox does the audit with the `codeflower-audit` skill: it finds the
+paper's data, code and software, reruns what the paper reports, and records **facts** (what was
+available, what reproduced, what it took). It never writes a score. This repository holds
+everything that turns those facts into a result, the same way wherever it runs:
+
+| Command | What it does |
+| --- | --- |
+| `codeflower-audit check` | validates the facts against the rubric's vocabularies and rules |
+| `codeflower-audit score` | derives every score with the rubric and writes `audit.json` |
+| `codeflower-audit seal` | checks the deliverables, assembles the public folder and stamps it (`SEAL.json`) |
+| `codeflower-audit verify` | checks a sealed folder: hashes, scores, report and transcript |
+
+In the sandbox, `init`, `text`, `lookup` and `compare` gather the facts; they run
+`gather/codeflower-audit-gather`, which needs Python and the network.
+
+## Check a sealed audit
+
+```sh
+go install github.com/lutrarutra/codeflower-audit/cmd/codeflower-audit@latest
+codeflower-audit verify audit-10-1234-example/
+```
+
+Or download the binary for your system from the [releases](https://github.com/lutrarutra/codeflower-audit/releases).
+The code flower app has the same commands as `codeflower audit`.
+
+## Formats
+
+A sealed audit names the versions of the formats it uses: `audit.json` has `audit` and `rubric`,
+`SEAL.json` has `seal`. The sandbox and the app pin releases of this module independently, so an
+audit is often sealed by one release and verified by another: every release must verify the seals
+of every earlier format version, and a change to a format raises its version.
+
+- `audit.schema.json`: the schema of `audit.json` (published at https://docs.codeflower.app/schema/audit.json)
+- `skill/references/rubric.md`: the scales and vocabularies, which `facts.go` and `rubric.go` apply
+- `storyteller_scripts.json`: the sha256 of every script storyteller inlines in reports, the only code
+  an audit report may run (`make storyteller-scripts` adds a storyteller release's)
+
+## Layout
+
+```
+*.go                    the audit package: facts, rubric, scores, report checks, seal and verify
+cmd/codeflower-audit/   the command
+internal/archive/       unpacks pipeline archives for the seal (the format is codeflower-repro's)
+gather/                 the sandbox's gathering commands (Python)
+skill/                  the codeflower-audit skill the sandbox installs for its agents
+```
+
+## Development
+
+```sh
+make test     # go vet and test, and the gatherer's tests (need uv, or CODEFLOWER_AUDIT_PYTHON with PyYAML)
+make build    # build/codeflower-audit
+```
+
+Releases are `vX.Y.Z` tags on `main`; the release workflow publishes a binary per system.
+
+## Licence
+
+MIT
