@@ -51,7 +51,8 @@ Code openness on the scorecard is the least open code or software artefact the k
 | `limited_by` | why it was done below full depth or skipped: `resources`, `time`, `data-access`, `choice`, `paper` |
 | `compute` | `{level, basis, note}`: what reproducing it from raw data needs (see Depth and compute) |
 | `gaps` | `data-unavailable`, `data-controlled-access`, `data-broken-link`, `data-license-restrictive`, `code-missing`, `code-broken`, `code-no-license`, `code-restrictive-license`, `proprietary-software-required`, `parameter-unspecified`, `version-unspecified`, `randomness-unseeded`, `compute-too-large`, `results-differ`, `other` |
-| `evidence` | `{path: results/fig2b/x.tsv, values: {clusters: 8}, report: fig2b, note: …}` (values under the same names as `reported`) |
+| `finding` | what differs from the paper and why: `{paper, audit, why, cause}` (see below). Required for `consistent`, `inconsistent` and `failed`; for `close` where the difference matters |
+| `evidence` | `{path: results/fig2b/x.tsv, values: {clusters: 8}, report: fig2b, note: …}` (values under the same names as `reported`; `report` is the key of its section in the report, the target's id by default) |
 | `review` | `agreed`, `{status: revised, from, reason}`, `{status: dissent, user_view, reason}` |
 
 ### Outcomes
@@ -65,6 +66,24 @@ Code openness on the scorecard is the least open code or software artefact the k
 | `failed` | attempted, but you could not produce it (name the gaps) |
 | `blocked` | not attempted because of a gap (controlled data, proprietary software …) |
 | `skipped` | out of scope, agreed with the user at checkpoint 1 (compute, irrelevance) |
+
+### Findings
+
+A result that did not reproduce says, in its `finding`, what the paper reports (`paper`), what the audit
+found (`audit`), why they differ and what supports that (`why`), and the most likely `cause`:
+
+| Cause | When |
+|---|---|
+| `method-unspecified` | the paper does not say exactly how (a parameter, test, gene set, selection); the result depends on the auditor's choice |
+| `software-versions` | other versions of the software than the paper used give another result |
+| `randomness` | an unseeded step: reruns differ |
+| `data-differs` | the published data differ from what the paper describes (counts, filtering, versions) |
+| `data-missing` | what the result needs is not published, so it could only be approximated or not tested |
+| `paper-inconsistent` | the paper contradicts itself: text, figures, tables or supplements disagree |
+| `not-reproduced` | the method as described, on the published data, gives another result, and nothing above explains it |
+| `unknown` | the auditor could not tell |
+
+The report draws the findings first, right under the scorecard (`add_findings`).
 
 A p-value of 0.03 against a reported p < 0.01 with the same direction is `consistent`; against a
 reported p < 0.05 it is `close` or `exact`. A UMAP is never compared by its look alone: compare the

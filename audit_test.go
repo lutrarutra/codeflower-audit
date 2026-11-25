@@ -163,6 +163,62 @@ func TestValidateRejectsUnknownVocabularyAndUndocumentedOutcomes(t *testing.T) {
 	}
 }
 
+func TestResultsThatDidNotReproduceSayWhatDiffersAndWhy(t *testing.T) {
+	dir := copyDir(t, "testdata/good")
+	targets := filepath.Join(dir, "targets.yaml")
+	edit(t, targets, "    cause: method-unspecified\n", "    cause: bad luck\n")
+	edit(t, targets, "  outcome: close\n", "  outcome: inconsistent\n  gaps: [results-differ]\n")
+	facts, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	problems := Validate(facts, false)
+	errorsText, warnings := strings.Join(problems.Errors, "\n"), strings.Join(problems.Warnings, "\n")
+	if !strings.Contains(errorsText, "claim-1: finding.cause must be one of method-unspecified") {
+		t.Errorf("an unknown cause is not an error:\n%s", errorsText)
+	}
+	if !strings.Contains(warnings, "table1: outcome inconsistent: say what differs") {
+		t.Errorf("a missing finding is not a warning while working:\n%s", warnings)
+	}
+	if !strings.Contains(strings.Join(Validate(facts, true).Errors, "\n"), "table1: outcome inconsistent: say what differs") {
+		t.Error("a missing finding does not stop --final")
+	}
+	data := readJSONAfterScore(t, "testdata/good")
+	for _, item := range data["targets"].([]any) {
+		target := item.(map[string]any)
+		if target["id"] == "claim-1" && mapOf(target["finding"])["cause"] != "method-unspecified" {
+			t.Errorf("audit.json does not keep the finding: %v", target)
+		}
+	}
+}
+
+func TestOutcomesChangedAfterComparingAreRevisions(t *testing.T) {
+	dir := copyDir(t, "testdata/good")
+	paper := filepath.Join(dir, "paper.yaml")
+	edit(t, paper, "independence: {earlier: []}", "independence: {earlier: [], blind_outcomes: {fig1b: consistent, table1: consistent}}")
+	facts, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	errorsText := strings.Join(Validate(facts, false).Errors, "\n")
+	if !strings.Contains(errorsText, "fig1b: the outcome changed from consistent after comparing") {
+		t.Errorf("an unrecorded change after comparing passes:\n%s", errorsText)
+	}
+	// table1 was revised from consistent, with a reason: fine.
+	if strings.Contains(errorsText, "table1:") {
+		t.Errorf("a recorded revision is refused:\n%s", errorsText)
+	}
+}
+
+func readJSONAfterScore(t *testing.T, fixture string) map[string]any {
+	t.Helper()
+	dir := copyDir(t, fixture)
+	if _, _, err := Score(dir); err != nil {
+		t.Fatal(err)
+	}
+	return readJSON(t, filepath.Join(dir, AuditFile))
+}
+
 // finished makes a scored audit with a report drawn from it and a packed pipeline.
 func finished(t *testing.T) (dir, work string) {
 	t.Helper()

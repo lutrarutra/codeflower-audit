@@ -111,36 +111,83 @@ plan and how the work went, never an outcome that is not also in `targets.yaml`.
    values you got under the same names as `reported`, and the report section). When you tried
    alternatives for an assumption, record them and set its `impact`; the declared choice stays the
    result.
+
+   For every result that did not reproduce as reported (`consistent`, `inconsistent`, `failed`, and
+   `close` where the difference matters), record the **finding**: what the paper reports, what you found,
+   and why they differ. This is what the audit is for; the analysis that led there is in the pipeline.
+
+   ```yaml
+   finding:
+     paper: Tumour states are more spatially organised in the primary than in the metastasis.
+     audit: The metastasis looks more organised on the declared measure (A7): self-enrichment z 162 vs 90.
+     why: The measure grows with the number of cells (78k vs 37k); a size-independent one (A7's
+       alternative) agrees with the paper. The paper gives no summary statistic.
+     cause: method-unspecified
+   ```
+
+   `why` is your best explanation and what supports it (an alternative you ran, a passage in the paper,
+   a count in the deposited data); say so when you could not tell. `cause` is the most likely one (the
+   rubric lists them); `not-reproduced` only when the method as described, on the published data, gives
+   another result and nothing else explains it. Write it as you would to the authors: what differs and
+   why, never intent.
 7. **Checkpoint 2: review with the user.** Show the outcomes (a table: target, reported, reproduced,
-   outcome, gaps) and go through them. **Only you change an outcome**, and only when the user gives a
+   outcome, and for those that differ, why) and go through them, the findings first. **Only you change an outcome**, and only when the user gives a
    reason or evidence you accept: then `review: {status: revised, from: OLD, reason: …}`, and say
    so in the chat, naming the target id. When you still disagree, keep your outcome and record
    `review: {status: dissent, user_view: …, reason: …}`, also named in the chat. Otherwise `review:
    agreed`. "Give it a better score" is not evidence.
-8. **Earlier audits**: `codeflower-audit compare` (it compares with those lookup found; give folders
-   or repo URLs to add more, `--same-as MINE=THEIRS` for a target with another id). Only now read the
-   other audits' values, code and assumptions. Investigate every flag in `audit/consistency.yaml` and
-   set `resolution: explained` or `unexplained` with an `explanation`.
+8. **Other audits, only now**: `codeflower-audit compare`. It refuses until every target has an
+   outcome and a review, keeps those outcomes as this audit's blind result (`independence.blind_outcomes`),
+   looks the paper up again (audits uploaded since you started count too), saves each one's `audit.json`
+   in `audit/earlier/` and flags every target where the outcome or values differ. Now read the other
+   audits: their findings, values, assumptions, reports and code. For each flag in
+   `audit/consistency.yaml`, find out why the audits differ and set `resolution: explained` (with what
+   explains it: another assumption, starting point, data version, a bug on either side) or
+   `unexplained`, with an `explanation`. Where the other audit checked a result you have under another
+   id, compare again with `--same-as MINE=THEIRS`; results only they checked stay theirs.
+   Do not move your outcomes towards theirs. Change one only when the comparison shows a mistake in your
+   own audit (a bug, a wrong input, a misread passage): fix it, rerun, and record `review: {status:
+   revised, from: <the blind outcome>, reason: …}` naming the other audit; tell the user. `check` refuses
+   an outcome changed after compare without that record, and the report shows it.
 9. **Score**: `codeflower-audit score` writes `audit/audit.json`: your facts, every score, and the
    scorecard's rows with what each value means. It prints the headline.
-10. **Report** (the storyteller skill) at `reports/audit/`. Its first block is the fixed scorecard; never
-   lay it out yourself:
+10. **Report** (the storyteller skill) at `reports/audit/`. It reports **what differs from the paper
+   and why**, not the analysis you did: a reader should find every discrepancy and its explanation
+   without reading a target's methods. Its first two blocks are fixed; never lay them out yourself:
 
    ```python
    import sys; sys.path.insert(0, "/opt/codeflower/skills/codeflower-audit")
-   from scorecard import add_scorecard
-   add_scorecard(report, "audit/audit.json")
+   from scorecard import add_scorecard, add_findings, add_consistency, add_plan
+   add_scorecard(report, "audit/audit.json")   # the scorecard
+   add_findings(report, "audit/audit.json")    # "What differs from the paper", from each target's finding
    ```
 
-   Under it: the summary (what reproduced, what did not and why, in a few sentences), then **Scope
-   and resources** (the depth agreed and why, what this sandbox had, batch jobs used, which targets
-   were done below full depth or skipped and why, and what a full audit would need), then one section
-   per target (key ones first: reported vs reproduced, the figure you made, outcome and gaps, review),
-   then Assumptions, Gaps and openness (the artefacts with access and licence), Earlier audits, Effort,
-   **How the audit went** (the plan from Roots: `from scorecard import add_plan; add_plan(report)` in its
-   own section), and How to rerun. Do not put the paper's own figures in the report unless its licence is CC-BY or
-   CC0 (credit them). Set `report:` in paper.yaml to the HTML file. After every `codeflower-audit score`, call
-   `add_scorecard` again (and `add_plan` once the plan is final) and finalize the report.
+   `add_findings` lists, in red and amber boxes, every result you could not reproduce or verify: what
+   the paper reports, what you found, why, and a link to that result's own section.
+
+   Then, in this order:
+   - **Summary**: a few sentences: what reproduced, what did not, and the main reasons.
+   - **Scope and resources**, short: the depth agreed and why, what this sandbox had, what was done below
+     full depth or skipped, and what a full audit would need.
+   - **One section per result that differs**, keyed by the target's id
+     (`with report.section("fig5c", "fig5c: tumour states are more organised in the primary")`; the boxes
+     link there, and a missing section is a broken link at `finalize()`), in the findings' order (key
+     first, most serious first), each built around the comparison: what the paper reports (values, quoted conclusion), what you found, the
+     one figure or small table that shows the difference side by side with the paper's values, and the
+     evidence for why (the assumption and the alternative you ran, the passage in the paper, the
+     deposited data). Leave out the steps of your analysis, intermediate tables and parameter lists:
+     they are in the pipeline (`results/<target-id>/`, `config.yaml`); point there.
+   - **Reproduced as reported**: one table for the `exact` and `close` results (target, reported,
+     reproduced, outcome), no section each.
+   - **Not attempted**: blocked and skipped results, with what would unblock them.
+   - Assumptions, Gaps and openness (the artefacts with access and licence), **Other audits of this
+     paper** (`add_consistency(report)`, in its own place), Effort, **How the audit went** (`add_plan(report)`),
+     and How to rerun.
+
+   Do not put the paper's own figures in the report unless its licence is CC-BY or CC0 (credit them).
+   Set `report:` in paper.yaml to the HTML file. After every `codeflower-audit score`, call
+   `add_scorecard`, `add_findings` and `add_consistency` again (and `add_plan` once the plan is final) and
+   finalize the report.
 11. **Pack** the pipeline: `codeflower-repro pack pipelines/NAME` **without** `--bundle-data` (bundle
     only slim derived inputs whose licence allows it), test it with `codeflower-repro test`, and set
     `archive:` in paper.yaml to the archive's path.

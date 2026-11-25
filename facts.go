@@ -57,7 +57,12 @@ var (
 	Interventions = []string{"download", "access", "fix", "revision", "dissent", "other"}
 	Reviews       = []string{"agreed", "revised", "dissent"}
 	Resolutions   = []string{"explained", "unexplained"}
-	EaseBands     = []string{"easy", "moderate", "hard", "very hard"}
+	// Why a result differs from the paper, most likely (a target's finding.cause).
+	Causes = []string{"method-unspecified", "software-versions", "randomness", "data-differs", "data-missing",
+		"paper-inconsistent", "not-reproduced", "unknown"}
+	// Outcomes whose target says what differs from the paper and why (finding).
+	NeedFinding = []string{"consistent", "inconsistent", "failed"}
+	EaseBands   = []string{"easy", "moderate", "hard", "very hard"}
 	// How deep an audit goes, shallow to deep: from the authors' results, from processed data, from raw data.
 	Depths = []string{"results", "processed", "full"}
 	// Why a target was audited below full depth, or skipped.
@@ -78,7 +83,7 @@ var (
 
 // TargetFields are the fields of a target that audit.json keeps, in this order of importance.
 var TargetFields = []string{"id", "kind", "where", "statement", "importance", "reported", "tolerance",
-	"tolerance_reason", "starting_point", "method_source", "assumptions", "outcome", "gaps", "limited_by", "compute",
+	"tolerance_reason", "starting_point", "method_source", "assumptions", "outcome", "finding", "gaps", "limited_by", "compute",
 	"evidence", "review", "note"}
 
 // depthOf is the depth a starting point means.
@@ -350,6 +355,7 @@ func Validate(facts Facts, final bool) Problems {
 		if (outcome == "blocked" || outcome == "failed" || outcome == "inconsistent") && len(list(target["gaps"])) == 0 {
 			p.err("%s: a %s target names its gaps", where, outcome)
 		}
+		checkFinding(&p, final, where, outcome, target["finding"])
 		if !slices.Contains(NotAttempted, outcome) {
 			if !slices.Contains(StartingPoints, str(target["starting_point"])) {
 				p.err("%s: starting_point must be one of %s", where, strings.Join(StartingPoints, ", "))
@@ -415,6 +421,30 @@ func Validate(facts Facts, final bool) Problems {
 		}
 	}
 	return p
+}
+
+// checkFinding checks what a target says differs from the paper: what the paper found, what the audit
+// found, why they differ and the most likely cause. Results that did not reproduce need one.
+func checkFinding(p *Problems, final bool, where, outcome string, value any) {
+	if value == nil {
+		if slices.Contains(NeedFinding, outcome) {
+			p.add(final, "%s: outcome %s: say what differs from the paper and why (finding: paper, audit, why, cause)", where, outcome)
+		}
+		return
+	}
+	finding, ok := value.(map[string]any)
+	if !ok {
+		p.err("%s: finding must be a mapping (paper, audit, why, cause)", where)
+		return
+	}
+	for _, field := range []string{"paper", "audit", "why"} {
+		if str(finding[field]) == "" {
+			p.err("%s: finding.%s is missing", where, field)
+		}
+	}
+	if !slices.Contains(Causes, str(finding["cause"])) {
+		p.err("%s: finding.cause must be one of %s", where, strings.Join(Causes, ", "))
+	}
 }
 
 func defaultTolerance(value any) bool {

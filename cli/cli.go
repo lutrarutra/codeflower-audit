@@ -158,7 +158,7 @@ means. The same facts always give the same bytes.`,
 			data, _ := os.ReadFile(filepath.Join(dir, audit.AuditFile))
 			scores := card["scores"].(map[string]any)
 			fmt.Fprintf(out, "Wrote %s (sha256 %s)\n  %s\n", filepath.Join(dir, audit.AuditFile), audit.Mark(data), scores["headline"])
-			fmt.Fprintln(out, "  Now redraw the report's scorecard (add_scorecard) and finalize the report.")
+			fmt.Fprintln(out, "  Now redraw the report's scorecard and findings (add_scorecard, add_findings) and finalize the report.")
 			return nil
 		},
 	}

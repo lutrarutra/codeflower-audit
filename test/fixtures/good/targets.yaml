@@ -35,6 +35,11 @@
   starting_point: processed
   method_source: paper
   outcome: consistent
+  finding:
+    paper: cluster 3 is enriched for CD8 T cells, p < 0.01
+    audit: enriched in the same direction, p = 0.03
+    why: the paper does not say which test it used; a Wilcoxon test on the deposited counts gives p = 0.03
+    cause: method-unspecified
   limited_by: resources
   evidence: {values: {p: 0.03}}
   review: {status: dissent, user_view: inconsistent, reason: the user reads p = 0.03 as a failed claim}
