@@ -8,7 +8,7 @@ An audit lives in audit/ in the workspace:
   audit/targets.yaml      every figure panel, table, number or claim checked, with its outcome
   audit/consistency.yaml  differences from earlier audits of the paper (compare writes it)
   audit/source/           the paper's own files (never published)
-  audit/earlier/          what lookup read of earlier audits (target ids, statements and gaps only)
+  audit/earlier/          the earlier audits compare read, once this one's outcomes were reviewed
 
 This script gathers: init, text, lookup and compare, which `codeflower-audit` passes to it.
 Everything that decides or stamps is `codeflower-audit` itself (check, score, seal, verify), the same
@@ -274,19 +274,6 @@ def registry_attempts(doi):
     return [a.get("audit_url") or a.get("repo") for a in found.get("attempts", []) if a.get("audit_url") or a.get("repo")]
 
 
-def blind_view(earlier, source):
-    """What an audit may read of an earlier one before its own run: ids, statements and gaps."""
-    return {
-        "source": source,
-        "doi": (earlier.get("paper") or {}).get("doi"),
-        "audited": earlier.get("audited"),
-        "targets": [
-            {k: t.get(k) for k in ("id", "kind", "where", "statement", "importance", "gaps") if t.get(k) is not None}
-            for t in earlier.get("targets", [])
-        ],
-    }
-
-
 def numeric_values(target):
     values = (target.get("evidence") or {}).get("values") or {}
     out = {}
@@ -483,15 +470,17 @@ def command_text(args):
 
 
 def lookup(doi, audit_dir, sources):
+    """Finds earlier audits of the paper and records only where they are: their content stays unread
+    until compare, which runs once this audit's own outcomes are reviewed."""
     sources = list(dict.fromkeys(list(sources) + registry_attempts(doi) + github_search(doi)))
-    earlier_dir = audit_dir / "earlier"
     paper = read_yaml(audit_dir / "paper.yaml")
     independence = paper.setdefault("independence", {})
-    read = independence.setdefault("earlier", [])
-    known = {entry.get("source") for entry in read}
+    known = independence.setdefault("earlier", [])
+    seen = {entry.get("source") for entry in known}
     found = 0
     for source in sources:
         try:
+            # Read only to skip audits of other papers; nothing of it is kept or shown.
             earlier = read_earlier(source)
         except Failure as error:
             print(f"  {source}: {error}", file=sys.stderr)
@@ -500,38 +489,72 @@ def lookup(doi, audit_dir, sources):
             print(f"  {source}: audits another paper, skipped", file=sys.stderr)
             continue
         found += 1
-        name = f"{len(list(earlier_dir.glob('*.yaml'))) + 1:02d}-{doi_slug(source)[-40:]}" if source not in known else None
-        if name:
-            write_yaml(earlier_dir / f"{name}.yaml", blind_view(earlier, source),
-                       "# An earlier audit, as read before this one's own run: ids, statements and gaps only.\n")
-            read.append({"source": source, "file": str(earlier_dir / f"{name}.yaml"),
-                         "read": "ids, statements, gaps", "when": datetime.now(timezone.utc).isoformat(timespec="seconds")})
-            known.add(source)
-        targets = earlier.get("targets", [])
-        print(f"  earlier audit {source}: {len(targets)} targets ({earlier.get('audited', 'undated')})")
+        if source not in seen:
+            known.append({"source": source, "found": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+            seen.add(source)
     write_yaml(audit_dir / "paper.yaml", paper)
     if not found:
         print("  No earlier audits of this paper found.")
     else:
-        print("  Adopt their target ids where you check the same result. Their outcomes, values and code "
-              "stay unread until your own run is done (`codeflower-audit compare`).")
+        print(f"  {found} earlier audit(s) of this paper found. Do not open them: `codeflower-audit compare` "
+              "reads them once your own outcomes are reviewed with the user.")
 
 
 def command_lookup(args):
     lookup(normalize_doi(args.doi), Path(args.dir), args.source or [])
 
 
+def unfinished(targets):
+    """Targets without an outcome or a review: this audit's own run is not done yet."""
+    out = []
+    for target in targets:
+        review = target.get("review")
+        status = review.get("status") if isinstance(review, dict) else review
+        if not target.get("outcome") or not status:
+            out.append(target.get("id") or "?")
+    return out
+
+
 def command_compare(args):
     audit_dir = Path(args.dir)
     paper, targets, consistency = load(audit_dir)
+    if not targets:
+        raise Failure("targets.yaml has no targets: compare runs at the end of your own audit")
+    waiting = unfinished(targets)
+    if waiting:
+        raise Failure("your own audit is not done: these targets have no outcome or no review with the user yet: "
+                      + ", ".join(waiting) + ". Earlier audits stay unread until then (checkpoint 2 first).")
+    independence = paper.setdefault("independence", {})
+    if "blind_outcomes" not in independence:
+        # What this audit found before reading any other: a later change shows as a revision.
+        independence["blind_outcomes"] = {t["id"]: t["outcome"] for t in targets if t.get("id")}
+        independence["blind_until"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        write_yaml(audit_dir / "paper.yaml", paper)
+    if not args.sources and paper.get("doi"):
+        # Audits uploaded while this one ran count too.
+        lookup(str(paper["doi"]).lower(), audit_dir, [])
+        paper = read_yaml(audit_dir / "paper.yaml")
+        independence = paper.setdefault("independence", {})
     same_as = dict(pair.split("=", 1) for pair in args.same_as or [])
-    sources = args.sources or [entry["source"] for entry in (paper.get("independence") or {}).get("earlier", [])]
+    entries = independence.setdefault("earlier", [])
+    sources = args.sources or [entry["source"] for entry in entries]
     if not sources:
         print("No earlier audits to compare with (lookup found none; give folders or repos as arguments).")
     old_flags = {(f.get("target"), f.get("attempt"), f.get("kind")): f for f in consistency.get("flags") or []}
+    earlier_dir = audit_dir / "earlier"
     attempts, flags = [], []
     for source in sources:
         earlier = read_earlier(source)
+        entry = next((e for e in entries if e.get("source") == source), None)
+        if entry is None:
+            entry = {"source": source}
+            entries.append(entry)
+        if not str(entry.get("file") or "").endswith(".json"):
+            earlier_dir.mkdir(parents=True, exist_ok=True)
+            name = f"{len(list(earlier_dir.glob('*.json'))) + 1:02d}-{doi_slug(source)[-40:]}.json"
+            entry["file"] = str(earlier_dir / name)
+        Path(entry["file"]).write_text(json.dumps(earlier, indent=2, ensure_ascii=False) + "\n")
+        entry["read"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         found, summary = compare_targets(targets, earlier.get("targets", []), source, same_as)
         attempts.append({"source": source, "audited": earlier.get("audited"), "summary": summary,
                          "auditor": earlier.get("auditor")})
@@ -541,8 +564,12 @@ def command_compare(args):
                 if old.get(field):
                     flag[field] = old[field]
             flags.append(flag)
-        print(f"{source}: " + ", ".join(f"{n} {k}" for k, n in summary.items() if n))
-    independence = paper.setdefault("independence", {})
+        print(f"{source} (saved in {entry['file']}): " + ", ".join(f"{n} {k}" for k, n in summary.items() if n))
+        mine = {same_as.get(t["id"], t["id"]) for t in targets}
+        for other in earlier.get("targets", []):
+            if other.get("id") not in mine:
+                print(f"  only there: {other.get('id')} ({other.get('where')}): {other.get('statement')}"
+                      " - the same result as one of yours? Compare again with --same-as MINE=THEIRS")
     independence["compared"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     write_yaml(audit_dir / "paper.yaml", paper)
     write_yaml(audit_dir / "consistency.yaml", {"attempts": attempts, "flags": flags},
@@ -552,6 +579,12 @@ def command_compare(args):
     for flag in flags:
         state = flag.get("resolution", "open")
         print(f"  {flag['target']}: {flag['kind']} {flag['outcomes']} [{state}]")
+    blind = independence.get("blind_outcomes") or {}
+    for target in targets:
+        before = blind.get(target.get("id"))
+        if before and before != target.get("outcome"):
+            print(f"  {target['id']}: outcome changed after comparing ({before} -> {target['outcome']}): "
+                  "record it as review: {status: revised, from: " + before + ", reason: ...}")
     if open_flags:
         print(f"{len(open_flags)} flag(s) to investigate in {audit_dir / 'consistency.yaml'}")
 
@@ -577,11 +610,11 @@ def main(argv=None):
     sub.add_argument("path")
     sub.add_argument("--out")
 
-    sub = add("lookup", command_lookup, "find earlier audits of the paper; reads only their target ids, statements and gaps")
+    sub = add("lookup", command_lookup, "find earlier audits of the paper; records only where they are, not what they found")
     sub.add_argument("doi")
     sub.add_argument("--from", dest="source", action="append", help="an earlier audit (folder, audit.json, GitHub repo or URL)")
 
-    sub = add("compare", command_compare, "compare this audit with earlier ones and flag the differences")
+    sub = add("compare", command_compare, "once your own outcomes are reviewed: read earlier audits, compare and flag the differences")
     sub.add_argument("sources", nargs="*", help="earlier audits (default: those lookup found)")
     sub.add_argument("--same-as", action="append", help="MINE=THEIRS: a target the other audit gave another id")
 

@@ -300,6 +300,7 @@ func Validate(facts Facts, final bool) Problems {
 	if final && len(facts.Targets) == 0 {
 		p.err("targets.yaml: no targets")
 	}
+	blind := mapOf(mapOf(paper["independence"])["blind_outcomes"])
 	seen := map[string]bool{}
 	for i, item := range facts.Targets {
 		target, ok := item.(map[string]any)
@@ -396,6 +397,12 @@ func Validate(facts Facts, final bool) Problems {
 			p.err("%s: a revised outcome records the outcome it was (from) and the reason", where)
 		case status == "dissent" && (str(review["user_view"]) == "" || str(review["reason"]) == ""):
 			p.err("%s: a dissent records the user's view (user_view) and their reason", where)
+		}
+		// compare keeps the outcomes found before reading any other audit; a later change is a revision.
+		if before := str(blind[id]); before != "" && before != outcome &&
+			(str(review["status"]) != "revised" || str(review["from"]) != before) {
+			p.err("%s: the outcome changed from %s after comparing with earlier audits: record it as "+
+				"review: {status: revised, from: %s, reason: …}", where, before, before)
 		}
 	}
 	for _, item := range list(facts.Consistency["flags"]) {

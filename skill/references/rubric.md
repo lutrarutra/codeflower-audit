@@ -114,4 +114,6 @@ numbers behind it (cluster count, sizes, marker genes).
   revisions and dissents) + distinct gap codes + 2 per blocked or failed key target. 0-2 easy, 3-6
   moderate, 7-12 hard, more very hard.
 - **Consistency**: `none` (no earlier audits), `agree`, `explained` (all flags explained),
-  `unexplained`.
+  `unexplained`. Earlier audits are compared only after this audit's own outcomes are reviewed
+  (`codeflower-audit compare` refuses before); the outcomes then are kept as `independence.blind_outcomes`,
+  and one changed afterwards is a `revised` review from its blind outcome.

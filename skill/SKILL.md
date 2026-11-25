@@ -26,7 +26,7 @@ audit/paper.yaml        paper, availability (0-3), artefacts with access and lic
 audit/targets.yaml      one entry per figure panel, table, number or claim, with its outcome
 audit/consistency.yaml  differences from earlier audits (compare writes it, you resolve it)
 audit/source/           the paper's files: full text, PDF, supplements, leads.yaml (never published)
-audit/earlier/          what lookup read of earlier audits: ids, statements, gaps only
+audit/earlier/          the earlier audits compare read, at the end (never before)
 audit/audit.json        the scorecard (`codeflower-audit score` writes it; never edit it)
 ```
 
@@ -54,7 +54,10 @@ plan and how the work went, never an outcome that is not also in `targets.yaml`.
 0. **Start**: `codeflower-audit init DOI` (the DOI is in `CODEFLOWER_AUDIT_DOI` when the user started
    the sandbox with `--audit`). It fetches metadata and open-access full text to
    `audit/source/fulltext.md`, lists accessions and code links found in it in `audit/source/leads.yaml`,
-   and looks up earlier audits of the paper. When the full text cannot be downloaded (not open access,
+   and notes whether other people have audited the paper (the registry, GitHub): it records **where**
+   those audits are, never what they found. **Do not open them** (their repositories, reports, values,
+   code or registry pages), and do not search for them yourself, until your own outcomes are reviewed
+   (step 8): an audit that has read another one's results is no longer an independent check. When the full text cannot be downloaded (not open access,
    a paywall, or a publisher's bot check: a 403 or 429, or a web page where the PDF should be), **ask
    the user** to download the PDF and supplements in their own browser and put them in a folder mounted
    here: an input or output folder, or with none, straight into `audit/source/` (give them its path on
@@ -70,8 +73,8 @@ plan and how the work went, never an outcome that is not also in `targets.yaml`.
    https://api.github.com/repos/OWNER/REPO/license`), the Zenodo or figshare record, the paper's
    statement. Public code without a licence is `source-available` with licence `none`.
 2. **List the targets** in `targets.yaml`: every figure panel, table and stated number or claim the
-   paper's conclusions rest on. Ids from the paper's own labels (`fig2b`, `table1`, `claim-3`); where
-   lookup found earlier audits, **reuse their ids** for the same results. Mark `importance: key` for
+   paper's conclusions rest on, chosen from the paper alone. Ids from the paper's own labels (`fig2b`,
+   `table1`, `claim-3`). Mark `importance: key` for
    what backs a claim in the abstract. Copy the reported values into `reported`.
 3. **Size the work against this sandbox.** Run `codeflower-doctor`: CPUs, memory, GPUs, when the job
    ends, and whether you may submit batch jobs (`codeflower-job`, the codeflower-batch-jobs skill).

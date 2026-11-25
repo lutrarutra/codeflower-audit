@@ -85,22 +85,115 @@ test('compare flags differing outcomes and values, and keeps the explanations', 
   ok(run('compare', '--dir', 'good', 'other'));
   const again = readFileSync(join(dir, 'good', 'consistency.yaml'), 'utf8');
   assert.match(again, /resolution: explained\n {2}explanation: they clustered at another resolution/);
-  assert.match(readFileSync(join(dir, 'good', 'paper.yaml'), 'utf8'), /compared: '?\d{4}-/);
+  const paper = readFileSync(join(dir, 'good', 'paper.yaml'), 'utf8');
+  assert.match(paper, /compared: '?\d{4}-/);
+  // What this audit found before reading the other one, and the other one, now readable.
+  assert.match(paper, /blind_outcomes:\n {4}fig1b: exact\n {4}table1: close\n {4}claim-1: consistent/);
+  const saved = readdirSync(join(dir, 'good', 'earlier'));
+  assert.equal(saved.length, 1);
+  assert.match(readFileSync(join(dir, 'good', 'earlier', saved[0]), 'utf8'), /"outcome": "inconsistent"/);
 });
 
-test('lookup reads only target ids, statements and gaps of earlier audits', { skip }, (t) => {
+test('compare waits until every outcome is reviewed, and names outcomes changed after it', { skip }, (t) => {
   const { dir, run } = setup(t);
+  copyFixture(dir, 'good');
+  const other = copyFixture(dir, 'good', 'other');
+  writeAuditJson(other);
+  const targets = join(dir, 'good', 'targets.yaml');
+  const reviewed = readFileSync(targets, 'utf8');
+  writeFileSync(targets, reviewed.replace('  review: agreed\n', ''));
+  const early = run('compare', '--dir', 'good', 'other');
+  assert.notEqual(early.status, 0);
+  assert.match(early.stderr, /your own audit is not done: .*fig1b/);
+  assert.throws(() => readdirSync(join(dir, 'good', 'earlier')));
+  assert.doesNotMatch(readFileSync(join(dir, 'good', 'paper.yaml'), 'utf8'), /blind_outcomes/);
+
+  writeFileSync(targets, reviewed);
+  ok(run('compare', '--dir', 'good', 'other'));
+  writeFileSync(targets, reviewed.replace('  outcome: exact\n', '  outcome: close\n'));
+  const again = run('compare', '--dir', 'good', 'other');
+  ok(again);
+  assert.match(again.stdout, /fig1b: outcome changed after comparing \(exact -> close\)/);
+  // The snapshot stays the one taken before the first comparison.
+  assert.match(readFileSync(join(dir, 'good', 'paper.yaml'), 'utf8'), /blind_outcomes:\n {4}fig1b: exact/);
+});
+
+test('lookup records where earlier audits are, not what they found', { skip }, (t) => {
+  const { dir, run } = setup(t, { CODEFLOWER_AUDIT_GITHUB_API: 'http://127.0.0.1:9' });
   copyFixture(dir, 'good');
   const earlier = copyFixture(dir, 'good', 'earlier-run');
   writeAuditJson(earlier);
-  ok(run('lookup', '--dir', 'good', '10.1234/example.2021.001', '--from', earlier));
-  const files = readdirSync(join(dir, 'good', 'earlier'));
-  assert.equal(files.length, 1);
-  const read = readFileSync(join(dir, 'good', 'earlier', files[0]), 'utf8');
-  assert.match(read, /id: fig1b/);
-  assert.match(read, /statement: 8 clusters in the UMAP/);
-  assert.doesNotMatch(read, /outcome|values|clusters: 8|evidence/);
-  assert.match(readFileSync(join(dir, 'good', 'paper.yaml'), 'utf8'), /read: ids, statements, gaps/);
+  const result = run('lookup', '--dir', 'good', '10.1234/example.2021.001', '--from', earlier);
+  ok(result);
+  assert.match(result.stdout, /1 earlier audit\(s\) of this paper found\. Do not open them/);
+  assert.doesNotMatch(result.stdout, /fig1b|targets/);
+  assert.throws(() => readdirSync(join(dir, 'good', 'earlier')));
+  const paper = readFileSync(join(dir, 'good', 'paper.yaml'), 'utf8');
+  assert.ok(paper.includes(`source: ${earlier}`), paper);
+  assert.doesNotMatch(paper, /statement|clusters: 8/);
+});
+
+// The registry's contract (codeflower-registry, routes/api/papers.py): GET /api/papers/{encoded DOI}.json
+// answers {doi, attempts: [{audit_url, repo, commit, root, level, ...}]}, and audit_url serves the verified
+// audit.json; lookup prefers it to the repo, whose HEAD may have moved since the registry verified it.
+test('lookup reads earlier audits the registry lists, from their verified audit.json', { skip }, async (t) => {
+  const earlierDir = join(mkdtempSync(join(tmpdir(), 'codeflower-audit-registry-')), 'earlier');
+  t.after(() => rmSync(join(earlierDir, '..'), { recursive: true, force: true }));
+  cpSync(join(fixtures, 'good'), earlierDir, { recursive: true });
+  writeAuditJson(earlierDir);
+  const auditJson = readFileSync(join(earlierDir, 'audit.json'));
+  const requests = [];
+  const server = createServer((req, res) => {
+    requests.push(req.url);
+    const base = `http://127.0.0.1:${server.address().port}`;
+    if (req.url === '/api/papers/10.1234%2Fexample.2021.001.json') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        doi: '10.1234/example.2021.001',
+        attempts: [{
+          audit_url: `${base}/api/audits/a1/audit.json`,
+          repo: 'https://github.com/someone/audit-10-1234-example',
+          commit: 'c'.repeat(40),
+          root: 'd'.repeat(64),
+          level: 'sealed',
+          reproduction_url: null,
+          submitted: '2026-11-25T00:00:00Z',
+        }],
+      }));
+    } else if (req.url === '/api/audits/a1/audit.json') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(auditJson);
+    } else if (req.url.startsWith('/search/repositories')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ items: [] }));
+    } else {
+      res.writeHead(404);
+      res.end();
+    }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const { dir, runAsync } = setup(t, { CODEFLOWER_AUDIT_REGISTRY: `${base}/`, CODEFLOWER_AUDIT_GITHUB_API: base });
+  copyFixture(dir, 'good');
+
+  ok(await runAsync('lookup', '--dir', 'good', '10.1234/example.2021.001'));
+  assert.ok(requests.includes('/api/papers/10.1234%2Fexample.2021.001.json'), requests.join('\n'));
+  assert.ok(requests.includes('/api/audits/a1/audit.json'), requests.join('\n'));
+  assert.throws(() => readdirSync(join(dir, 'good', 'earlier')));
+  assert.match(readFileSync(join(dir, 'good', 'paper.yaml'), 'utf8'), /source: http:\/\/127\.0\.0\.1:\d+\/api\/audits\/a1\/audit\.json/);
+});
+
+test('lookup goes on without the registry when it does not answer', { skip }, async (t) => {
+  const { dir, runAsync } = setup(t, {
+    CODEFLOWER_AUDIT_REGISTRY: 'http://127.0.0.1:9',
+    CODEFLOWER_AUDIT_GITHUB_API: 'http://127.0.0.1:9',
+  });
+  copyFixture(dir, 'good');
+  const result = await runAsync('lookup', '--dir', 'good', '10.1234/example.2021.001');
+  ok(result);
+  assert.match(result.stderr, /Registry lookup skipped/);
+  assert.match(result.stdout, /No earlier audits of this paper found/);
 });
 
 test('init fetches metadata and open-access text, and finds data and code leads', { skip }, async (t) => {
