@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -11,7 +11,7 @@ import (
 
 func run(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	command := rootCommand()
+	command := New("codeflower-audit", "test", true)
 	var out bytes.Buffer
 	command.SetOut(&out)
 	command.SetErr(&out)
@@ -21,7 +21,7 @@ func run(t *testing.T, args ...string) (string, error) {
 }
 
 func TestCheckReadsAnAuditFolder(t *testing.T) {
-	out, err := run(t, "check", "--dir", filepath.Join("..", "..", "testdata", "good"))
+	out, err := run(t, "check", "--dir", filepath.Join("..", "testdata", "good"))
 	if err != nil || !strings.Contains(out, "OK: ") {
 		t.Fatalf("check: %v\n%s", err, out)
 	}

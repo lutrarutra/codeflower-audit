@@ -1,0 +1,271 @@
+// Package cli is the codeflower-audit command, which the code flower app
+// also mounts as `codeflower audit`.
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	audit "github.com/lutrarutra/codeflower-audit"
+)
+
+// New is the audit command, named use: codeflower-audit, or audit under the
+// code flower app. With gather it also has the sandbox's gathering commands
+// (init, text, lookup, compare), which run codeflower-audit-gather.
+func New(use, version string, gather bool) *cobra.Command {
+	command := &cobra.Command{
+		Use:     use,
+		Short:   "Check, score, seal and verify paper audits",
+		Version: version,
+		Long: `Paper audits record how much of a published paper's results reproduce, and how
+hard that was. An agent in a code flower sandbox gathers the facts with the
+codeflower-audit skill (in audit/ in the workspace); these commands decide
+everything else, the same way wherever they run: in the sandbox, on your
+computer and in the registry.
+
+  check   validate the facts against the rubric's vocabularies and rules
+  score   derive the scores with the rubric and write audit.json
+  seal    check the deliverables, assemble the public folder and stamp it
+  verify  check a sealed folder: hashes, scores, report and transcript
+
+In the sandbox, codeflower-audit init, text, lookup and compare gather the
+facts (they run codeflower-audit-gather, which needs Python and the network).
+
+The agent never writes a score: it records facts on fixed scales, and score
+derives the numbers. A sealed folder is meant to be pushed unchanged to GitHub;
+any edit breaks the seal, which verify reports.`,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+	}
+	command.AddCommand(auditCheckCommand(), auditScoreCommand(), auditSealCommand(), auditVerifyCommand())
+	if gather {
+		for _, name := range []string{"init", "text", "lookup", "compare"} {
+			command.AddCommand(gatherCommand(name))
+		}
+	}
+	return command
+}
+
+// gatherCommand passes a gathering command to codeflower-audit-gather:
+// CODEFLOWER_AUDIT_GATHER, else the one next to this executable, else on PATH.
+func gatherCommand(name string) *cobra.Command {
+	return &cobra.Command{
+		Use:                name,
+		Short:              "Gather the audit's facts: " + name + " (in the sandbox; see codeflower-audit " + name + " --help)",
+		DisableFlagParsing: true,
+		RunE: func(command *cobra.Command, args []string) error {
+			gather := os.Getenv("CODEFLOWER_AUDIT_GATHER")
+			if gather == "" {
+				if self, err := os.Executable(); err == nil {
+					if next := filepath.Join(filepath.Dir(self), "codeflower-audit-gather"); fileExists(next) {
+						gather = next
+					}
+				}
+			}
+			if gather == "" {
+				found, err := exec.LookPath("codeflower-audit-gather")
+				if err != nil {
+					return fmt.Errorf("%s gathers in the code flower sandbox: codeflower-audit-gather is not installed here", name)
+				}
+				gather = found
+			}
+			run := exec.Command(gather, append([]string{name}, args...)...)
+			run.Stdin, run.Stdout, run.Stderr = os.Stdin, command.OutOrStdout(), command.ErrOrStderr()
+			return run.Run()
+		},
+	}
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+func auditDirFlag(command *cobra.Command, dir *string) {
+	command.Flags().StringVar(dir, "dir", "audit", "the audit folder (paper.yaml, targets.yaml, consistency.yaml)")
+}
+
+func printProblems(out io.Writer, kind string, problems []string) {
+	for _, problem := range problems {
+		fmt.Fprintf(out, "%s: %s\n", kind, problem)
+	}
+}
+
+func auditCheckCommand() *cobra.Command {
+	var dir string
+	var final bool
+	command := &cobra.Command{
+		Use:   "check",
+		Short: "Validate an audit's facts",
+		Long: `Validate paper.yaml, targets.yaml and consistency.yaml against the rubric. Without
+--final, undecided outcomes and reviews are warnings; with --final everything
+must be decided, audit.json current, the report drawn from it and safe (only
+storyteller's scripts, nothing loaded from outside the file), and the pipeline
+packed: what seal requires.`,
+		Args: cobra.NoArgs,
+		RunE: func(command *cobra.Command, _ []string) error {
+			facts, err := audit.Load(dir)
+			if err != nil {
+				return err
+			}
+			problems := audit.Validate(facts, final)
+			if final {
+				problems.Errors = append(problems.Errors, audit.FinalProblems(dir, facts)...)
+			}
+			out := command.OutOrStdout()
+			printProblems(out, "warning", problems.Warnings)
+			printProblems(out, "error", problems.Errors)
+			if len(problems.Errors) > 0 {
+				return fmt.Errorf("%d error(s)", len(problems.Errors))
+			}
+			fmt.Fprintf(out, "OK: %d targets", len(facts.Targets))
+			if len(problems.Warnings) > 0 {
+				fmt.Fprintf(out, ", %d warning(s)", len(problems.Warnings))
+			}
+			fmt.Fprintln(out)
+			return nil
+		},
+	}
+	auditDirFlag(command, &dir)
+	command.Flags().BoolVar(&final, "final", false, "everything must be decided, scored, in the report and packed")
+	return command
+}
+
+func auditScoreCommand() *cobra.Command {
+	var dir string
+	command := &cobra.Command{
+		Use:   "score",
+		Short: "Derive the scores and write audit.json",
+		Long: `Derive every score from the audit's facts with the rubric and write audit.json:
+the facts as recorded, the scores, and the scorecard's rows with what each value
+means. The same facts always give the same bytes.`,
+		Args: cobra.NoArgs,
+		RunE: func(command *cobra.Command, _ []string) error {
+			out := command.OutOrStdout()
+			card, warnings, err := audit.Score(dir)
+			if err != nil {
+				printProblems(out, "error", warnings)
+				return err
+			}
+			printProblems(out, "warning", warnings)
+			data, _ := os.ReadFile(filepath.Join(dir, audit.AuditFile))
+			scores := card["scores"].(map[string]any)
+			fmt.Fprintf(out, "Wrote %s (sha256 %s)\n  %s\n", filepath.Join(dir, audit.AuditFile), audit.Mark(data), scores["headline"])
+			fmt.Fprintln(out, "  Now redraw the report's scorecard (add_scorecard) and finalize the report.")
+			return nil
+		},
+	}
+	auditDirFlag(command, &dir)
+	return command
+}
+
+func auditSealCommand() *cobra.Command {
+	var dir, out string
+	var noTranscript bool
+	command := &cobra.Command{
+		Use:   "seal",
+		Short: "Assemble an audit's public folder and stamp it",
+		Long: `Check everything check --final checks, then assemble audit-SLUG/ in the output
+folder: README.md, audit.json, targets.tsv, report/index.html, the pipeline
+(pipeline/ and pipeline.tar.gz), provenance/ (session.json and the chat's
+transcript, which the code flower worker supplies, redacted) and SEAL.json, the
+sha256 of every file. Run it in the sandbox the audit was made in. Sealing again
+replaces the folder; the new seal names the one it replaces.`,
+		Args: cobra.NoArgs,
+		RunE: func(command *cobra.Command, _ []string) error {
+			writer := command.OutOrStdout()
+			var transcript []byte
+			if !noTranscript {
+				sessionID := os.Getenv("CLAUDE_CODE_SESSION_ID")
+				if sessionID == "" {
+					sessionID = os.Getenv("CODEX_THREAD_ID")
+				}
+				var err error
+				transcript, err = audit.Transcript(os.Getenv("CODEFLOWER_SHOW_SOCKET"), os.Getenv("CODEFLOWER_AGENT_NAME"), sessionID)
+				if err != nil {
+					return err
+				}
+			}
+			if out == "" {
+				out = defaultAuditOutput()
+			}
+			image := map[string]any{}
+			for key, variable := range map[string]string{"ref": "CODEFLOWER_IMAGE_REF", "digest": "CODEFLOWER_IMAGE_DIGEST", "id": "CODEFLOWER_IMAGE_ID"} {
+				if value := os.Getenv(variable); value != "" {
+					image[key] = value
+				}
+			}
+			folder, seal, err := audit.Seal(dir, audit.SealOptions{Out: out, Transcript: transcript, Image: image, Now: time.Now()})
+			var problems *audit.ProblemsError
+			if errors.As(err, &problems) {
+				printProblems(writer, "error", problems.Problems)
+			}
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(writer, "Sealed %s (root %s)\n", folder, seal["root"].(string)[:16])
+			if transcript == nil {
+				fmt.Fprintln(writer, "  warning: sealed without the chat's transcript; the registry trusts such audits less")
+			}
+			fmt.Fprintln(writer, "  Push this folder unchanged to a new, empty GitHub repository with the topic codeflower-audit.")
+			fmt.Fprintln(writer, "  Any edit breaks the seal; to change the audit, reopen it and seal it again.")
+			return nil
+		},
+	}
+	auditDirFlag(command, &dir)
+	command.Flags().StringVar(&out, "out", "", "where to write audit-SLUG/ (default: the sandbox's one output folder, else here)")
+	command.Flags().BoolVar(&noTranscript, "no-transcript", false, "seal without the chat's transcript (trusted less)")
+	return command
+}
+
+// defaultAuditOutput is the sandbox's output folder when exactly one is mounted, else the current folder.
+func defaultAuditOutput() string {
+	entries, err := os.ReadDir("/data/output")
+	if err == nil {
+		var folders []string
+		for _, entry := range entries {
+			if entry.IsDir() {
+				folders = append(folders, filepath.Join("/data/output", entry.Name()))
+			}
+		}
+		if len(folders) == 1 {
+			return folders[0]
+		}
+	}
+	return "."
+}
+
+func auditVerifyCommand() *cobra.Command {
+	command := &cobra.Command{
+		Use:   "verify [FOLDER]",
+		Short: "Check a sealed audit folder",
+		Long: `Check a sealed audit folder (a clone of its GitHub repository): that every file
+matches SEAL.json, that audit.json's scores follow from its facts with the
+rubric, that targets.tsv and the report's scorecard come from this audit.json,
+that the report runs no code of its own and loads nothing from outside, and
+that every revised or disputed outcome appears in the transcript.`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(command *cobra.Command, args []string) error {
+			folder := "."
+			if len(args) == 1 {
+				folder = args[0]
+			}
+			problems := audit.Verify(folder)
+			out := command.OutOrStdout()
+			printProblems(out, "error", problems)
+			if len(problems) > 0 {
+				return fmt.Errorf("%s does not verify", folder)
+			}
+			fmt.Fprintf(out, "OK: %s matches its seal; the scores follow from the facts\n", folder)
+			return nil
+		},
+	}
+	return command
+}
