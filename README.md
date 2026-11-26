@@ -10,8 +10,9 @@ everything that turns those facts into a result, the same way wherever it runs:
 
 | Command | What it does |
 | --- | --- |
-| `codeflower-audit check` | validates the facts against the rubric's vocabularies and rules |
+| `codeflower-audit check` | validates the facts against the rubric's vocabularies and rules; with `--final`, also that the report says what the facts say and the packed pipeline backs them |
 | `codeflower-audit score` | derives every score with the rubric and writes `audit.json` |
+| `codeflower-audit review` | starts and records the auditor's review before sealing (`pre-seal.yaml`), which `seal` requires |
 | `codeflower-audit seal` | checks the deliverables, assembles the public folder and stamps it (`SEAL.json`) |
 | `codeflower-audit verify` | checks a sealed folder: hashes, scores, report and transcript |
 
@@ -37,6 +38,11 @@ of every earlier format version, and a change to a format raises its version.
 
 - `audit.schema.json`: the schema of `audit.json` (published at https://docs.codeflower.app/schema/audit.json)
 - `skill/references/rubric.md`: the scales and vocabularies, which `facts.go` and `rubric.go` apply
+- `skill/references/pre-seal.md`: the auditor's review before sealing. `final.go` is the part of it a
+  program decides; `review.go` has the checklist for the rest (the same items, which a test keeps the
+  same) and records the answers in `pre-seal.yaml`, sealed as `pre_seal_review` in
+  `provenance/session.json`. Both stop `check --final` and `seal` only: `verify` accepts every earlier
+  seal as before
 - `provenance/roots.json` (optional, `roots_sha256` in `SEAL.json`): the plan the auditor kept in code
   flower's Roots, as `codeflower-audit seal` reads it from `codeflower-roots tree --json`, without the chats
 - `storyteller_scripts.json`: the sha256 of every script storyteller inlines in reports, the only code

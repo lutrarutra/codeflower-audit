@@ -15,6 +15,8 @@ assumptions:
   - {id: A1, what: 2000 highly variable genes, why: the paper does not say how many, alternatives_tried: [1000, 3000], impact: minor}
 interventions:
   - {kind: download, what: the user downloaded the supplement table by hand}
+  - {kind: revision, what: 'table1 revised from consistent to close: the methods state a 5% tolerance'}
+  - {kind: dissent, what: 'claim-1: the user reads p = 0.03 as inconsistent; the outcome stays consistent'}
 auditor: {agent: claude, model: claude-opus-5-5}
 effort: {wall_hours: 2.5}
 independence: {earlier: []}

@@ -78,8 +78,19 @@ func Score(dir string) (map[string]any, []string, error) {
 }
 
 // FinalProblems are what must hold before sealing, beyond the facts: a
-// current audit.json, a safe report drawn from it, and the packed pipeline.
+// current audit.json, a safe and final report that says what it says, a packed
+// pipeline that backs it (see final.go), and the auditor's recorded review of
+// these (see review.go).
 func FinalProblems(dir string, facts Facts) []string {
+	problems := deliverableProblems(dir, facts)
+	if _, err := os.Stat(filepath.Join(dir, AuditFile)); err != nil {
+		return problems
+	}
+	return append(problems, ReviewProblems(dir, facts)...)
+}
+
+// deliverableProblems: audit.json, the report and the packed pipeline, without the auditor's review of them.
+func deliverableProblems(dir string, facts Facts) []string {
 	var problems []string
 	data, err := os.ReadFile(filepath.Join(dir, AuditFile))
 	if err != nil {
@@ -95,10 +106,8 @@ func FinalProblems(dir string, facts Facts) []string {
 	switch {
 	case report == "" || err != nil:
 		problems = append(problems, "paper.yaml: report is not set to the storyteller report's HTML file")
-	case !bytes.Contains(page, []byte(Mark(data))):
-		problems = append(problems, report+": the scorecard is missing or older than audit.json: redraw it (add_scorecard) and finalize the report")
 	default:
-		for _, problem := range ReportProblems(page) {
+		for _, problem := range append(ReportContentProblems(page, facts, Mark(data)), ReportProblems(page)...) {
 			problems = append(problems, report+": "+problem)
 		}
 	}
@@ -106,6 +115,8 @@ func FinalProblems(dir string, facts Facts) []string {
 		problems = append(problems, "paper.yaml: archive is not set to the packed pipeline (codeflower-repro pack)")
 	} else if _, err := os.Stat(archive); err != nil {
 		problems = append(problems, "paper.yaml: archive "+archive+" is missing")
+	} else {
+		problems = append(problems, PipelineProblems(archive, facts)...)
 	}
 	return problems
 }
@@ -131,6 +142,7 @@ func Seal(dir string, options SealOptions) (string, map[string]any, error) {
 	}
 	problems := Validate(facts, true).Errors
 	problems = append(problems, FinalProblems(dir, facts)...)
+	problems = append(problems, PlanProblems(facts, options.Roots)...)
 	if len(problems) > 0 {
 		return "", nil, &ProblemsError{Problems: problems, Message: "not sealed"}
 	}
@@ -186,6 +198,8 @@ func Seal(dir string, options SealOptions) (string, map[string]any, error) {
 		"reviews":       reviewsNotAgreed(card),
 		"independence":  card["independence"],
 		"effort":        card["effort"],
+		// The auditor's review before sealing: each item of the checklist, and what was reviewed.
+		"pre_seal_review": reviewRecord(dir),
 	}
 	sessionJSON, err := Canonical(session)
 	if err != nil {

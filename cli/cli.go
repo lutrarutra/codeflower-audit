@@ -32,6 +32,7 @@ computer and in the registry.
 
   check   validate the facts against the rubric's vocabularies and rules
   score   derive the scores with the rubric and write audit.json
+  review  start or record the auditor's review before sealing
   seal    check the deliverables, assemble the public folder and stamp it
   verify  check a sealed folder: hashes, scores, report and transcript
 
@@ -44,7 +45,7 @@ any edit breaks the seal, which verify reports.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	command.AddCommand(auditCheckCommand(), auditScoreCommand(), auditSealCommand(), auditVerifyCommand())
+	command.AddCommand(auditCheckCommand(), auditScoreCommand(), auditReviewCommand(), auditSealCommand(), auditVerifyCommand())
 	if gather {
 		for _, name := range []string{"init", "text", "lookup", "compare"} {
 			command.AddCommand(gatherCommand(name))
@@ -106,9 +107,26 @@ func auditCheckCommand() *cobra.Command {
 		Short: "Validate an audit's facts",
 		Long: `Validate paper.yaml, targets.yaml and consistency.yaml against the rubric. Without
 --final, undecided outcomes and reviews are warnings; with --final everything
-must be decided, audit.json current, the report drawn from it and safe (only
-storyteller's scripts, nothing loaded from outside the file), and the pipeline
-packed: what seal requires.`,
+must be decided and audit.json current, as seal requires, and:
+
+  the report  is final, its scorecard, findings, reproduced results and
+              comparison with other audits are drawn from this audit.json, it
+              has a summary, a section for every result that differs and names
+              every skipped one, and it is safe (only storyteller's scripts,
+              nothing loaded from outside the file)
+  the pipeline  is packed, every parameter in its workflow/config.yaml has a
+              comment saying where it comes from, and every result a target
+              gives as evidence is one it writes (expected/checksums.tsv)
+  the plan    in Roots, where codeflower-roots is here: no line of work is
+              still active or blocked, and the report shows the plan
+  the review  before sealing is recorded (codeflower-audit review): every item
+              of its checklist has a status, and audit.json, the report and
+              the pipeline archive have not changed since
+
+Warnings do not stop a seal, but each is a question to answer first: an exact
+or close outcome its values do not support, a reported value with nothing
+reproduced under its name, an assumption no result relies on, a revision or
+dissent not recorded as an intervention.`,
 		Args: cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
 			facts, err := audit.Load(dir)
@@ -116,10 +134,16 @@ packed: what seal requires.`,
 				return err
 			}
 			problems := audit.Validate(facts, final)
+			out := command.OutOrStdout()
 			if final {
 				problems.Errors = append(problems.Errors, audit.FinalProblems(dir, facts)...)
+				// seal reads the plan the same way; where Roots is not (the user's computer), it is not checked.
+				if plan, err := rootsPlan(); err != nil {
+					problems.Warnings = append(problems.Warnings, err.Error())
+				} else {
+					problems.Errors = append(problems.Errors, audit.PlanProblems(facts, plan)...)
+				}
 			}
-			out := command.OutOrStdout()
 			printProblems(out, "warning", problems.Warnings)
 			printProblems(out, "error", problems.Errors)
 			if len(problems.Errors) > 0 {
@@ -166,6 +190,51 @@ means. The same facts always give the same bytes.`,
 	return command
 }
 
+func auditReviewCommand() *cobra.Command {
+	var dir string
+	command := &cobra.Command{
+		Use:   "review",
+		Short: "Start or record the review before sealing",
+		Long: `The auditor reviews a finished audit before sealing it: what no program can
+decide, such as whether the summary says what the results show. This command
+keeps the record of that review, pre-seal.yaml in the audit folder, which seal
+requires.
+
+The first run writes the checklist: one item per thing to check, each with
+what it asks (the codeflower-audit skill's references/pre-seal.md says how).
+Give every item a status there: ok, fixed (with a note: what you fixed) or n/a
+(with a note: why it does not apply). Run it again when all have one: if the
+audit is otherwise ready to seal, it records which audit.json, report and
+pipeline archive were reviewed. When one of them changes afterwards, check
+again what the change touches and run it once more.
+
+The record is sealed with the audit, in provenance/session.json.`,
+		Args: cobra.NoArgs,
+		RunE: func(command *cobra.Command, _ []string) error {
+			out := command.OutOrStdout()
+			result, err := audit.Review(dir, time.Now())
+			if err != nil {
+				return err
+			}
+			switch {
+			case result.Started:
+				fmt.Fprintf(out, "Wrote %s: %d items to check before sealing.\n", result.Path, result.Items)
+				fmt.Fprintln(out, "  Go through them with the skill's references/pre-seal.md, give each a status (ok, fixed, n/a),")
+				fmt.Fprintln(out, "  then run `codeflower-audit review` again to record the review.")
+			case result.Recorded:
+				fmt.Fprintf(out, "Recorded the review in %s: %d items, of this audit.json, report and pipeline archive.\n", result.Path, result.Items)
+				fmt.Fprintln(out, "  Tell the user what it found and fixed. If any of the three changes before sealing, review again.")
+			default:
+				printProblems(out, "error", result.Problems)
+				return fmt.Errorf("the review is not recorded: %d problem(s)", len(result.Problems))
+			}
+			return nil
+		},
+	}
+	auditDirFlag(command, &dir)
+	return command
+}
+
 func auditSealCommand() *cobra.Command {
 	var dir, out string
 	var noTranscript, noRoots bool
@@ -174,8 +243,9 @@ func auditSealCommand() *cobra.Command {
 		Short: "Assemble an audit's public folder and stamp it",
 		Long: `Check everything check --final checks, then assemble audit-SLUG/ in the output
 folder: README.md, audit.json, targets.tsv, report/index.html, the pipeline
-(pipeline/ and pipeline.tar.gz), provenance/ (session.json and the chat's
-transcript, which the code flower worker supplies, redacted) and SEAL.json, the
+(pipeline/ and pipeline.tar.gz), provenance/ (session.json with the review
+before sealing, and the chat's transcript, which the code flower worker
+supplies, redacted) and SEAL.json, the
 sha256 of every file. Run it in the sandbox the audit was made in. Sealing again
 replaces the folder; the new seal names the one it replaces.`,
 		Args: cobra.NoArgs,

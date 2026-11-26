@@ -20,6 +20,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -296,6 +298,12 @@ func Validate(facts Facts, final bool) Problems {
 		if assumption["what"] == nil || assumption["why"] == nil {
 			p.err("%s: say what was assumed and why", where)
 		}
+		// An impact is what a rerun with the alternatives showed; without one it is unknown.
+		if impact := str(assumption["impact"]); impact != "unknown" && slices.Contains(Impacts, impact) &&
+			len(list(assumption["alternatives_tried"])) == 0 {
+			p.add(final, "%s (%s): impact %s comes from a rerun with alternatives: list them in alternatives_tried, or set impact unknown",
+				where, str(assumption["id"]), impact)
+		}
 	}
 	for i, item := range list(paper["interventions"]) {
 		if !slices.Contains(Interventions, str(mapOf(item)["kind"])) {
@@ -307,6 +315,10 @@ func Validate(facts Facts, final bool) Problems {
 	}
 	blind := mapOf(mapOf(paper["independence"])["blind_outcomes"])
 	seen := map[string]bool{}
+	relied := map[string]bool{}  // assumptions a target relies on
+	audited := map[string]bool{} // depths the attempted targets start from
+	attempted := 0
+	reviewed := map[string]int{} // revised and dissent reviews
 	for i, item := range facts.Targets {
 		target, ok := item.(map[string]any)
 		if !ok {
@@ -351,6 +363,7 @@ func Validate(facts Facts, final bool) Problems {
 			if !assumptions[str(assumption)] {
 				p.err("%s: unknown assumption %q", where, str(assumption))
 			}
+			relied[str(assumption)] = true
 		}
 		if (outcome == "blocked" || outcome == "failed" || outcome == "inconsistent") && len(list(target["gaps"])) == 0 {
 			p.err("%s: a %s target names its gaps", where, outcome)
@@ -373,6 +386,9 @@ func Validate(facts Facts, final bool) Problems {
 			if !defaultTolerance(target["tolerance"]) && str(target["tolerance_reason"]) == "" {
 				p.err("%s: a tolerance looser than the default needs tolerance_reason", where)
 			}
+			attempted++
+			audited[depthOf[str(target["starting_point"])]] = true
+			checkValues(&p, where, outcome, target)
 		}
 		belowFull := outcome == "skipped" ||
 			(!slices.Contains(NotAttempted, outcome) && depthOf[str(target["starting_point"])] != "" && depthOf[str(target["starting_point"])] != "full")
@@ -394,6 +410,7 @@ func Validate(facts Facts, final bool) Problems {
 				where, strings.Join(ComputeLevels, ", "))
 		}
 		review := reviewOf(target)
+		reviewed[str(review["status"])]++
 		switch status := str(review["status"]); {
 		case status == "":
 			p.add(final, "%s: not reviewed with the user yet (review)", where)
@@ -409,6 +426,30 @@ func Validate(facts Facts, final bool) Problems {
 			(str(review["status"]) != "revised" || str(review["from"]) != before) {
 			p.err("%s: the outcome changed from %s after comparing with earlier audits: record it as "+
 				"review: {status: revised, from: %s, reason: …}", where, before, before)
+		}
+	}
+	// The depth on the scorecard is one the audit reached: at least one result starts there.
+	if level := str(depth["level"]); slices.Contains(Depths, level) && attempted > 0 && !audited[level] {
+		p.add(final, "paper.yaml: depth.level is %s, but no result was audited from there (see each target's starting_point): "+
+			"record the depth the audit reached, and why in depth.reason", level)
+	}
+	if final {
+		for _, item := range list(paper["assumptions"]) {
+			if id := str(mapOf(item)["id"]); id != "" && !relied[id] {
+				p.warn("paper.yaml: assumption %s: no target relies on it (a target's assumptions): name it there, or remove it", id)
+			}
+		}
+		// Integrity rule 6: a revision or a dissent is an intervention too.
+		recorded := map[string]int{}
+		for _, item := range list(paper["interventions"]) {
+			recorded[str(mapOf(item)["kind"])]++
+		}
+		for _, pair := range [][2]string{{"revised", "revision"}, {"dissent", "dissent"}} {
+			status, kind := pair[0], pair[1]
+			if reviewed[status] > recorded[kind] {
+				p.warn("paper.yaml: interventions lists %d of kind %s, but %d outcome(s) are %s: record each one (what, when)",
+					recorded[kind], kind, reviewed[status], status)
+			}
 		}
 	}
 	for _, item := range list(facts.Consistency["flags"]) {
@@ -445,6 +486,84 @@ func checkFinding(p *Problems, final bool, where, outcome string, value any) {
 	if !slices.Contains(Causes, str(finding["cause"])) {
 		p.err("%s: finding.cause must be one of %s", where, strings.Join(Causes, ", "))
 	}
+}
+
+// checkValues compares what a target reproduced with what the paper reports, under the same names. An
+// exact or close outcome the numbers do not support is a warning, not an error: only the auditor knows
+// what a reported number stands for (a threshold such as p < 0.01 is not a value to match).
+func checkValues(p *Problems, where, outcome string, target map[string]any) {
+	reported := mapOf(target["reported"])
+	if len(reported) == 0 {
+		if str(target["kind"]) == "number" {
+			p.warn("%s: a number target records the paper's value in reported", where)
+		}
+		return
+	}
+	if outcome == "failed" {
+		return
+	}
+	values := mapOf(mapOf(target["evidence"])["values"])
+	names := make([]string, 0, len(reported))
+	for name := range reported {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var missing []string
+	for _, name := range names {
+		got, ok := values[name]
+		if !ok {
+			missing = append(missing, name)
+			continue
+		}
+		want, isNumber := reported[name].(float64)
+		have, alsoNumber := got.(float64)
+		if !isNumber || !alsoNumber {
+			continue
+		}
+		switch outcome {
+		case "exact":
+			if !equalAtPrecision(want, have) {
+				p.warn("%s: outcome exact, but %s is %s against the reported %s: exact is equal at the reported precision",
+					where, name, number(have), number(want))
+			}
+		case "close":
+			if limit, declared := toleranceLimit(target["tolerance"], want); declared && math.Abs(have-want) > limit*(1+1e-9) {
+				p.warn("%s: outcome close, but %s is %s against the reported %s, outside the declared tolerance",
+					where, name, number(have), number(want))
+			}
+		}
+	}
+	if len(missing) > 0 {
+		p.warn("%s: evidence.values has no %s: record what you got under the same names as reported",
+			where, strings.Join(missing, ", "))
+	}
+}
+
+func number(value float64) string { return strconv.FormatFloat(value, 'f', -1, 64) }
+
+// equalAtPrecision: have rounds to want at the decimals want is written with (1.8 and 1.84, not 1.86).
+func equalAtPrecision(want, have float64) bool {
+	decimals := 0
+	if _, fraction, found := strings.Cut(number(want), "."); found {
+		decimals = len(fraction)
+	}
+	return strconv.FormatFloat(have, 'f', decimals, 64) == strconv.FormatFloat(want, 'f', decimals, 64)
+}
+
+// toleranceLimit is how far a value may be from the reported one under a numeric tolerance
+// ({relative: 0.05}, {absolute: 0.1}); false for reported-precision.
+func toleranceLimit(value any, reported float64) (float64, bool) {
+	tolerance, ok := value.(map[string]any)
+	if !ok || len(tolerance) != 1 {
+		return 0, false
+	}
+	if relative, ok := tolerance["relative"].(float64); ok {
+		return relative * math.Abs(reported), true
+	}
+	if absolute, ok := tolerance["absolute"].(float64); ok {
+		return absolute, true
+	}
+	return 0, false
 }
 
 func defaultTolerance(value any) bool {

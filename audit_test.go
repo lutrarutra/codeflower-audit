@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -241,8 +242,38 @@ func finished(t *testing.T) (dir, work string) {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(filepath.Join(dir, AuditFile))
-	os.WriteFile(report, []byte("<html><body><p>Scorecard from audit.json, sha256 <code>"+Mark(raw)+"</code></p></body></html>"), 0o644)
+	os.WriteFile(report, []byte(reportFor(Mark(raw))), 0o644)
+	reviewed(t, dir)
 	return dir, work
+}
+
+// reviewed answers every item of the review before sealing and records it for the audit as it is.
+func reviewed(t *testing.T, dir string) {
+	t.Helper()
+	answers := map[string]reviewAnswer{}
+	for _, group := range ReviewChecklist {
+		for _, item := range group.Items {
+			answers[item.ID] = reviewAnswer{Status: "ok"}
+		}
+	}
+	os.WriteFile(filepath.Join(dir, ReviewFile), (&review{answers: answers}).render(), 0o644)
+	if result, err := Review(dir, time.Unix(0, 0)); err != nil || !result.Recorded {
+		t.Fatalf("the review is not recorded: %v %v", err, result.Problems)
+	}
+}
+
+// reportFor is the least a storyteller audit report of testdata/good holds: the blocks scorecard.py
+// draws, each with the mark of the audit.json it was drawn from, a summary, the plan, and a section for
+// claim-1, its one result that differs.
+func reportFor(mark string) string {
+	stamp := "<p>From audit.json, sha256 <code>" + mark + "</code></p>"
+	return `<html><body><ul><li class="cf-pill cf-pill-final">Final</li></ul>` +
+		`<div id="b-audit-scorecard">` + stamp + `</div>` +
+		`<aside id="b-summary"><p>Both key results reproduced.</p></aside>` +
+		`<section id="s-audit-findings"><div id="b-finding-claim-1">claim-1: consistent</div>` + stamp + `</section>` +
+		`<section id="s-claim-1"><p>p = 0.03 against p &lt; 0.01.</p></section>` +
+		`<section id="s-audit-reproduced">` + stamp + `</section>` +
+		`<div id="b-audit-plan"></div></body></html>`
 }
 
 func writeArchive(t *testing.T, path string, files map[string]string) {
@@ -516,7 +547,7 @@ func TestScoreRecordsTheAgentModelAndResourcesItself(t *testing.T) {
 }
 
 const rootsTree = `{"ideas":[
- {"id":1,"title":"Audit doi:10.1234/example.2021.001","status":"active","from":[],"todos":[],"needs":[],"files":[],
+ {"id":1,"title":"Audit doi:10.1234/example.2021.001","status":"done","from":[],"todos":[],"needs":[],"files":[],
   "chats":[{"agent":"claude","sessionId":"s1"}],"comments":[{"by":"user","text":"Start with Fig. 1","at":"2026-11-25"}],"conclusion":""},
  {"id":2,"title":"Table 1","status":"done","from":[1],"todos":[{"text":"rerun","done":true}],"needs":[],"files":["out/t1.tsv"],
   "chats":[],"comments":[],"conclusion":"Close."}],"errors":[]}`
@@ -552,6 +583,12 @@ func TestSealKeepsThePlanAndVerifyCatchesItsEdits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A line of work still open stops the seal.
+	open, _ := RootsPlan([]byte(strings.Replace(rootsTree, `"status":"done","from":[1]`, `"status":"blocked","from":[1]`, 1)))
+	_, _, err = Seal(dir, SealOptions{Out: filepath.Join(work, "out"), Roots: open, Now: time.Unix(0, 0)})
+	if problems, ok := err.(*ProblemsError); !ok || !strings.Contains(strings.Join(problems.Problems, "\n"), `Roots: idea #2 "Table 1" is still blocked`) {
+		t.Fatalf("sealed with an open line of work: %v", err)
+	}
 	folder, seal, err := Seal(dir, SealOptions{Out: filepath.Join(work, "out"), Roots: plan, Now: time.Unix(0, 0)})
 	if err != nil {
 		if problems, ok := err.(*ProblemsError); ok {
@@ -576,5 +613,319 @@ func TestSealKeepsThePlanAndVerifyCatchesItsEdits(t *testing.T) {
 	problems := strings.Join(Verify(folder), "\n")
 	if !strings.Contains(problems, "provenance/roots.json: does not match SEAL.json") {
 		t.Errorf("an edited plan verifies:\n%s", problems)
+	}
+}
+
+// finalProblems of a finished audit after changing its report.
+func finalAfter(t *testing.T, change func(report string) string) string {
+	t.Helper()
+	dir, work := finished(t)
+	path := filepath.Join(work, "report.html")
+	page, _ := os.ReadFile(path)
+	os.WriteFile(path, []byte(change(string(page))), 0o644)
+	facts, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(FinalProblems(dir, facts), "\n")
+}
+
+func TestFinalChecksThatTheReportSaysWhatTheFactsSay(t *testing.T) {
+	if problems := finalAfter(t, func(page string) string { return page }); problems != "" {
+		t.Fatalf("a finished audit has problems:\n%s", problems)
+	}
+	cut := func(from, to string) func(string) string {
+		return func(page string) string {
+			start := strings.Index(page, from)
+			end := strings.Index(page[start:], to)
+			if start < 0 || end < 0 {
+				t.Fatalf("the report has no %s…%s", from, to)
+			}
+			return page[:start] + page[start+end+len(to):]
+		}
+	}
+	for name, test := range map[string]struct {
+		change func(string) string
+		want   string
+	}{
+		"a draft": {func(page string) string { return strings.Replace(page, "cf-pill-final", "cf-pill-draft", 1) },
+			"the report is still a draft"},
+		"no findings":    {cut(`<section id="s-audit-findings">`, `</section>`), `"What differs from the paper" is missing or older`},
+		"no reproduced":  {cut(`<section id="s-audit-reproduced">`, `</section>`), `"Reproduced as reported" is missing or older`},
+		"no summary":     {cut(`<aside id="b-summary">`, `</aside>`), "no summary"},
+		"no own section": {cut(`<section id="s-claim-1">`, `</section>`), `claim-1 (consistent): its finding links to the section "claim-1"`},
+		// The scorecard is current, the findings were drawn before the last score.
+		"old findings": {func(page string) string {
+			at := strings.Index(page, `<section id="s-audit-findings">`)
+			mark := at + strings.Index(page[at:], "<code>") + len("<code>")
+			return page[:mark] + "000000000000" + page[mark+12:]
+		}, `"What differs from the paper" is missing or older`},
+	} {
+		if problems := finalAfter(t, test.change); !strings.Contains(problems, test.want) {
+			t.Errorf("%s: missing %q in\n%s", name, test.want, problems)
+		}
+	}
+}
+
+func TestFinalNeedsSkippedResultsAndTheComparisonInTheReport(t *testing.T) {
+	dir, work := finished(t)
+	edit(t, filepath.Join(dir, "targets.yaml"), "- id: claim-1", "- {id: fig3, kind: figure, where: Fig. 3, statement: a model, "+
+		"importance: supporting, outcome: skipped, limited_by: choice, review: agreed}\n- id: claim-1")
+	edit(t, filepath.Join(dir, "paper.yaml"), "independence: {earlier: []}", "independence: {earlier: [], compared: '2026-11-25T10:00:00Z'}")
+	if _, _, err := Score(dir); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, AuditFile))
+	report := filepath.Join(work, "report.html")
+	// fig3 is in the plan and the scorecard's counts only: the auditor's own text never names it.
+	page := strings.Replace(reportFor(Mark(raw)), `<div id="b-audit-plan">`, `<div id="b-audit-plan">fig3`, 1)
+	os.WriteFile(report, []byte(page), 0o644)
+	facts, _ := Load(dir)
+	problems := strings.Join(FinalProblems(dir, facts), "\n")
+	for _, want := range []string{"fig3 (skipped) is not in the report", `"Other audits of this paper" is missing or older`} {
+		if !strings.Contains(problems, want) {
+			t.Errorf("missing %q in\n%s", want, problems)
+		}
+	}
+	page = strings.Replace(page, "</body>", `<section id="s-not-attempted">fig3: left out, agreed.</section>`+
+		`<section id="s-audit-consistency">No other audits. sha256 `+Mark(raw)+`</section></body>`, 1)
+	os.WriteFile(report, []byte(page), 0o644)
+	reviewed(t, dir)
+	if problems := FinalProblems(dir, facts); len(problems) > 0 {
+		t.Errorf("named and compared, still: %v", problems)
+	}
+}
+
+func TestFinalChecksThePackedPipelineAgainstTheFacts(t *testing.T) {
+	dir, work := finished(t)
+	facts, _ := Load(dir)
+	archive := filepath.Join(work, "atlas.tar.gz")
+	writeArchive(t, archive, map[string]string{
+		"atlas/workflow/config.yaml": "n_top_genes: 2000  # assumption A1\nresolution: 0.8\n",
+		"atlas/expected/checksums.tsv": "path\tsha256\tsize\tcompare\toptions\n" +
+			"results/fig1b/clusters.tsv\tab\t1\texact\t\nresults/table1/summary.tsv\tcd\t1\texact\t\n",
+	})
+	problems := strings.Join(FinalProblems(dir, facts), "\n")
+	for _, want := range []string{
+		"workflow/config.yaml in the pipeline: no comment on resolution (line 2): say where each parameter comes from",
+		"table1: evidence.path results/table1/counts.tsv is not a result of the packed pipeline",
+	} {
+		if !strings.Contains(problems, want) {
+			t.Errorf("missing %q in\n%s", want, problems)
+		}
+	}
+	if strings.Contains(problems, "fig1b") || strings.Contains(problems, "n_top_genes") {
+		t.Errorf("a sourced parameter or a packed result is refused:\n%s", problems)
+	}
+}
+
+func TestUncommentedParametersReadsConfigAsWritten(t *testing.T) {
+	config := `# Methods, "Clustering": both from the paper
+resolution: 0.8
+n_neighbors: 15
+
+n_pcs: 50
+seeds:  # one per random step, see README
+  umap: 0
+  leiden: 1
+markers:
+  - CD8A
+  - "CD8B # not a comment"
+filter:
+  min_genes: 200   # authors' code, qc.py line 12
+  max_mito: 0.2
+note: |
+  free text: not a parameter
+  second: line
+# assumption A2
+genes: [CD3E,
+  CD4]
+sheet: annotations.tsv
+
+url: http://example.org/a#b
+`
+	got := strings.Join(UncommentedParameters([]byte(config)), "; ")
+	want := "n_pcs (line 5); markers (line 10); markers (line 11); max_mito (line 14); note (line 15); url (line 23)"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	if bare := UncommentedParameters(nil); bare != nil {
+		t.Errorf("no config: %v", bare)
+	}
+}
+
+func TestValidateQuestionsOutcomesTheFactsDoNotSupport(t *testing.T) {
+	dir := copyDir(t, "testdata/good")
+	targets, paper := filepath.Join(dir, "targets.yaml"), filepath.Join(dir, "paper.yaml")
+	edit(t, targets, "evidence: {path: results/fig1b/clusters.tsv, values: {clusters: 8}}", "evidence: {path: results/fig1b/clusters.tsv, values: {clusters: 9}}")
+	edit(t, targets, "reported: {total: 2700}", "reported: {total: 2700, clusters: 8}")
+	edit(t, targets, "tolerance: {relative: 0.05}", "tolerance: {relative: 0.02}")
+	edit(t, paper, "depth: {level: processed,", "depth: {level: full,")
+	edit(t, paper, "alternatives_tried: [1000, 3000], ", "")
+	edit(t, paper, "  - {kind: revision,", "  - {kind: other,")
+	edit(t, paper, "  - {kind: dissent,", "  - {kind: other,")
+	edit(t, paper, "impact: minor}\n", "impact: minor}\n  - {id: A2, what: log-normalisation, why: not stated, impact: unknown}\n")
+	facts, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	working, final := Validate(facts, false), Validate(facts, true)
+	warnings := strings.Join(final.Warnings, "\n")
+	for _, want := range []string{
+		"fig1b: outcome exact, but clusters is 9 against the reported 8",
+		"table1: outcome close, but total is 2638 against the reported 2700, outside the declared tolerance",
+		"table1: evidence.values has no clusters",
+		"assumption A2: no target relies on it",
+		"interventions lists 0 of kind revision, but 1 outcome(s) are revised",
+		"interventions lists 0 of kind dissent, but 1 outcome(s) are dissent",
+	} {
+		if !strings.Contains(warnings, want) {
+			t.Errorf("missing warning %q in\n%s", want, warnings)
+		}
+	}
+	for _, want := range []string{
+		"depth.level is full, but no result was audited from there",
+		"assumptions[0] (A1): impact minor comes from a rerun with alternatives",
+	} {
+		if !strings.Contains(strings.Join(final.Errors, "\n"), want) {
+			t.Errorf("--final accepts: %q\n%s", want, strings.Join(final.Errors, "\n"))
+		}
+		if !strings.Contains(strings.Join(working.Warnings, "\n"), want) || len(working.Errors) > 0 {
+			t.Errorf("while working it is a warning: %q\n%v\n%v", want, working.Warnings, working.Errors)
+		}
+	}
+	// 1.84 is 1.8 at the precision the paper reports; a threshold written as text is not compared.
+	for have, exact := range map[float64]bool{1.84: true, 1.86: false, 1.8: true} {
+		if equalAtPrecision(1.8, have) != exact {
+			t.Errorf("1.8 against %v: exact %v", have, !exact)
+		}
+	}
+}
+
+func TestSealNeedsTheReviewBeforeItRecordedForTheAuditAsItIs(t *testing.T) {
+	dir, work := finished(t)
+	path := filepath.Join(dir, ReviewFile)
+	final := func() string {
+		facts, err := Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(FinalProblems(dir, facts), "\n")
+	}
+	if problems := final(); problems != "" {
+		t.Fatalf("a reviewed audit has problems:\n%s", problems)
+	}
+
+	// Not reviewed: nothing seals, and the first run writes the checklist with what each item asks.
+	os.Remove(path)
+	if problems := final(); !strings.Contains(problems, "pre-seal.yaml is missing: the audit was not reviewed before sealing") {
+		t.Errorf("an audit without a review passes:\n%s", problems)
+	}
+	if _, _, err := Seal(dir, SealOptions{Out: filepath.Join(work, "out"), Now: time.Unix(0, 0)}); err == nil {
+		t.Error("sealed without a review")
+	}
+	started, err := Review(dir, time.Unix(0, 0))
+	if err != nil || !started.Started || started.Items != 24 {
+		t.Fatalf("started %+v: %v", started, err)
+	}
+	checklist, _ := os.ReadFile(path)
+	for _, want := range []string{"reviewed: null", "  summary-matches:\n    # The summary says what the scorecard and the findings say", "    status:\n"} {
+		if !strings.Contains(string(checklist), want) {
+			t.Errorf("the checklist lacks %q:\n%s", want, checklist)
+		}
+	}
+
+	// Answers: every item needs one; fixed and n/a say what or why.
+	result, _ := Review(dir, time.Unix(0, 0))
+	if result.Recorded || !strings.Contains(strings.Join(result.Problems, "\n"), "24 of 24 items have no status yet: values-current, ") {
+		t.Errorf("recorded with nothing answered: %+v", result)
+	}
+	answered := strings.ReplaceAll(string(checklist), "    status:\n", "    status: ok\n")
+	// `rerun-command: ok` is short for its status; an id the checklist does not have is refused.
+	answered = regexp.MustCompile(`(?s)  rerun-command:\n.*?note: ""\n`).ReplaceAllString(answered, "  rerun-command: ok\n  made-up: ok\n")
+	answered = strings.Replace(answered, "fair-wording:\n    # Findings and sections describe what differs and what was missing, never intent.\n    status: ok",
+		"fair-wording:\n    status: fixed", 1)
+	answered = strings.Replace(answered, "user-knows-public:\n    # The user knows that the folder, this chat's transcript and the plan with their comments will be public.\n    status: ok",
+		"user-knows-public:\n    status: later", 1)
+	if answered == string(checklist) || strings.Count(answered, "status: ok") != 21 {
+		t.Fatalf("the answers were not written:\n%s", answered)
+	}
+	os.WriteFile(path, []byte(answered), 0o644)
+	result, _ = Review(dir, time.Unix(0, 0))
+	problems := strings.Join(result.Problems, "\n")
+	for _, want := range []string{"fair-wording: fixed needs a note: what you fixed", "user-knows-public: status must be one of ok, fixed, n/a",
+		"made-up is not an item of the checklist"} {
+		if !strings.Contains(problems, want) {
+			t.Errorf("missing %q in\n%s", want, problems)
+		}
+	}
+	if !strings.Contains(final(), "fair-wording: fixed needs a note") {
+		t.Errorf("--final accepts unusable answers:\n%s", final())
+	}
+	rewritten, _ := os.ReadFile(path)
+	fixed := strings.Replace(string(rewritten), "    status: fixed\n    note: \"\"", "    status: fixed\n    note: \"claim-1's section said the authors hid the test; now: the paper does not name it\"", 1)
+	fixed = strings.Replace(fixed, "status: later\n    note: \"\"", "status: n/a\n    note: no user in this run", 1)
+	os.WriteFile(path, []byte(fixed), 0o644)
+	if problems := final(); !strings.Contains(problems, "every item has a status, but the review is not recorded") {
+		t.Errorf("answered but not recorded passes:\n%s", problems)
+	}
+	if result, err := Review(dir, time.Unix(60, 0)); err != nil || !result.Recorded {
+		t.Fatalf("not recorded: %v %+v", err, result)
+	}
+	if problems := final(); problems != "" {
+		t.Fatalf("a recorded review has problems:\n%s", problems)
+	}
+
+	// The sealed folder keeps the answers.
+	folder, _, err := Seal(dir, SealOptions{Out: filepath.Join(work, "out"), Now: time.Unix(120, 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := readJSON(t, filepath.Join(folder, "provenance", "session.json"))
+	kept := mapOf(session["pre_seal_review"])
+	if mapOf(mapOf(kept["items"])["fair-wording"])["status"] != "fixed" || !strings.Contains(str(mapOf(mapOf(kept["items"])["fair-wording"])["note"]), "the paper does not name it") ||
+		mapOf(kept["reviewed"])["at"] != "1970-01-01T00:01:00Z" || len(mapOf(kept["items"])) != 24 {
+		t.Errorf("session.json does not keep the review: %v", kept)
+	}
+
+	// A report changed after the review: reviewed again, or not sealed.
+	report := filepath.Join(work, "report.html")
+	edit(t, report, "Both key results reproduced.", "Everything reproduced perfectly.")
+	if problems := final(); !strings.Contains(problems, "the report changed since the review") || strings.Contains(problems, "audit.json changed") {
+		t.Errorf("a report changed after the review passes:\n%s", problems)
+	}
+	// The review is of a finished audit: it is not recorded while something else stops the seal.
+	edit(t, report, "cf-pill-final", "cf-pill-draft")
+	result, _ = Review(dir, time.Unix(180, 0))
+	if result.Recorded || !strings.Contains(strings.Join(result.Problems, "\n"), "the report is still a draft") {
+		t.Errorf("recorded for a draft: %+v", result)
+	}
+	if data, _ := os.ReadFile(path); !strings.Contains(string(data), "reviewed: null") {
+		t.Errorf("the record of the earlier review stays:\n%s", data)
+	}
+}
+
+func TestTheChecklistIsTheSkills(t *testing.T) {
+	skill, err := os.ReadFile("skill/references/pre-seal.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var documented, recorded []string
+	for _, line := range strings.Split(string(skill), "\n") {
+		if rest, ok := strings.CutPrefix(line, "- [ ] `"); ok {
+			id, _, _ := strings.Cut(rest, "`")
+			documented = append(documented, id)
+		}
+	}
+	for _, group := range ReviewChecklist {
+		if !strings.Contains(string(skill), "### "+group.Title+"\n") {
+			t.Errorf("pre-seal.md has no part %q", group.Title)
+		}
+		for _, item := range group.Items {
+			recorded = append(recorded, item.ID)
+		}
+	}
+	if strings.Join(documented, " ") != strings.Join(recorded, " ") {
+		t.Errorf("the skill's checklist and ReviewChecklist differ:\nskill %v\ncode  %v", documented, recorded)
 	}
 }

@@ -10,15 +10,16 @@ and how hard was it. You record **facts** on fixed scales; `codeflower-audit sco
 number from them with a versioned rubric, so audits of different papers, fields and auditors compare.
 **You never invent a score.**
 
-One command, `codeflower-audit`: init, text, lookup and compare help you gather; check, score, seal
-and verify decide and stamp. The deciding commands are the same code on the user's computer (also
+One command, `codeflower-audit`: init, text, lookup and compare help you gather; check, score, review,
+seal and verify decide and stamp. The deciding commands are the same code on the user's computer (also
 as `codeflower audit`) and in the registry: you never do their work by hand.
 
 The audit lives in `audit/` in the workspace; the pipeline in `pipelines/NAME/` (the
 codeflower-reproduce skill); the report in `reports/audit/`. Run `codeflower-audit COMMAND --help`
 and `codeflower-audit COMMAND --help` for each command. The scales and vocabularies are in [references/rubric.md](references/rubric.md):
 read it before you fill anything in. The rules in [references/integrity.md](references/integrity.md)
-are not optional.
+are not optional. Before sealing, you review the finished audit with
+[references/pre-seal.md](references/pre-seal.md).
 
 ```
 audit/paper.yaml        paper, availability (0-3), artefacts with access and licence, assumptions,
@@ -28,6 +29,7 @@ audit/consistency.yaml  differences from earlier audits (compare writes it, you 
 audit/source/           the paper's files: full text, PDF, supplements, leads.yaml (never published)
 audit/earlier/          the earlier audits compare read, at the end (never before)
 audit/audit.json        the scorecard (`codeflower-audit score` writes it; never edit it)
+audit/pre-seal.yaml     your review before sealing (`codeflower-audit review` writes it, you give each item a status)
 ```
 
 ## The plan: Roots
@@ -157,7 +159,7 @@ plan and how the work went, never an outcome that is not also in `targets.yaml`.
 
    ```python
    import sys; sys.path.insert(0, "/opt/codeflower/skills/codeflower-audit")
-   from scorecard import add_scorecard, add_findings, add_consistency, add_plan
+   from scorecard import add_scorecard, add_findings, add_reproduced, add_consistency, add_plan
    add_scorecard(report, "audit/audit.json")   # the scorecard
    add_findings(report, "audit/audit.json")    # "What differs from the paper", from each target's finding
    ```
@@ -166,7 +168,8 @@ plan and how the work went, never an outcome that is not also in `targets.yaml`.
    the paper reports, what you found, why, and a link to that result's own section.
 
    Then, in this order:
-   - **Summary**: a few sentences: what reproduced, what did not, and the main reasons.
+   - **Summary** (`report.summary(...)`): a few sentences: what reproduced, what did not, and the main
+     reasons, with the same counts as the scorecard's headline.
    - **Scope and resources**, short: the depth agreed and why, what this sandbox had, what was done below
      full depth or skipped, and what a full audit would need.
    - **One section per result that differs**, keyed by the target's id
@@ -177,29 +180,51 @@ plan and how the work went, never an outcome that is not also in `targets.yaml`.
      evidence for why (the assumption and the alternative you ran, the passage in the paper, the
      deposited data). Leave out the steps of your analysis, intermediate tables and parameter lists:
      they are in the pipeline (`results/<target-id>/`, `config.yaml`); point there.
-   - **Reproduced as reported**: one table for the `exact` and `close` results (target, reported,
-     reproduced, outcome), no section each.
-   - **Not attempted**: blocked and skipped results, with what would unblock them.
+   - **Reproduced as reported**: `add_reproduced(report, "audit/audit.json")` draws one table of the
+     `exact` and `close` results (reported, reproduced, outcome) from the facts; no section each, and
+     never type these numbers yourself.
+   - **Not attempted**: blocked and skipped results, each by its id, with what would unblock them. A
+     blocked result's box links to the section named after its id: point it here instead with
+     `evidence: {report: not-attempted}` (the key you gave this section).
    - Assumptions, Gaps and openness (the artefacts with access and licence), **Other audits of this
      paper** (`add_consistency(report)`, in its own place), Effort, **How the audit went** (`add_plan(report)`),
      and How to rerun.
 
    Do not put the paper's own figures in the report unless its licence is CC-BY or CC0 (credit them).
    Set `report:` in paper.yaml to the HTML file. After every `codeflower-audit score`, call
-   `add_scorecard`, `add_findings` and `add_consistency` again (and `add_plan` once the plan is final) and
-   finalize the report.
+   `add_scorecard`, `add_findings`, `add_reproduced` and `add_consistency` again (and `add_plan` once the
+   plan is final) and finalize the report: each of these blocks carries the mark of the `audit.json` it
+   was drawn from, and `check --final` refuses one drawn before the last score.
 11. **Pack** the pipeline: `codeflower-repro pack pipelines/NAME` **without** `--bundle-data` (bundle
     only slim derived inputs whose licence allows it), test it with `codeflower-repro test`, and set
     `archive:` in paper.yaml to the archive's path.
-12. **Seal**: `codeflower-audit check --final`, then `codeflower-audit seal`. check --final also checks
-    the report: only storyteller's own scripts, nothing loaded from outside the file (no raw HTML
-    blocks with scripts, no external images). seal asks the code flower
+12. **Review before sealing**: never skip this; `seal` refuses an audit without its record. Conclude
+    every idea of the audit in Roots and redraw the plan (`add_plan`), then follow
+    [references/pre-seal.md](references/pre-seal.md):
+    - `codeflower-audit check --final` decides what a program can: the facts, that the report is final
+      and its fixed blocks are drawn from the current `audit.json`, that it has a summary, a section for
+      every result that differs and names every skipped one, that it runs only storyteller's own scripts
+      and loads nothing from outside the file (no raw HTML blocks with scripts, no external images), that
+      every parameter in the pipeline's `config.yaml` has a source comment, that every `evidence.path` is
+      a result the packed pipeline writes, and that no line of work in Roots is still open. Fix its
+      errors and answer its warnings.
+    - `codeflower-audit review` writes the checklist for what only you can judge, `audit/pre-seal.yaml`:
+      the values against the result files, the findings against their evidence, the summary and every
+      number in the report against the facts, the integrity rules, fairness to the authors, and licences.
+      Check each item as pre-seal.md says, fix what you find at its source (score, redraw, pack and
+      check again; an outcome that changes goes back to the user as a revision, step 7), and give the
+      item its status: `ok`, `fixed` or `n/a`, with a note for the last two. Never mark an item you did
+      not check.
+    - `codeflower-audit review` again records the review for this `audit.json`, report and archive. If
+      one of them changes afterwards, review what the change touches and record it again.
+
+    Tell the user in a few lines what the review found and fixed.
+13. **Seal**: `codeflower-audit seal`, once `check --final` passes with the review recorded. seal asks the code flower
     worker for this chat's transcript (redacted: home folders, tokens, e-mail addresses; tool calls by
     title only), assembles `audit-SLUG/` in the output folder and stamps it (`SEAL.json`). Seal also
     keeps the plan from Roots in `provenance/roots.json` (each idea's todos, files, conclusion and
-    comments, without the chats). Before sealing, conclude every idea of the audit, redraw the plan
-    (`add_plan`), and tell the user that the folder, including the transcript of this chat and the plan
-    with its comments, will be public.
+    comments, without the chats). Before sealing, tell the user that the folder, including the
+    transcript of this chat and the plan with its comments, will be public.
     After sealing, **do not change anything** in the folder or in `audit/`. Tell the user, in a few
     lines: the folder, the headline, to push it **unchanged** to a new empty GitHub repository with
     the topic `codeflower-audit` (and how: `gh repo create NAME --public --source . --push` from the
@@ -212,4 +237,4 @@ plan and how the work went, never an outcome that is not also in `targets.yaml`.
 `audit-SLUG/`: `README.md`, `audit.json` (scorecard, schema at
 https://docs.codeflower.app/schema/audit.json), `targets.tsv`, `report/index.html`, `pipeline/` and
 `pipeline.tar.gz` (rerun with `codeflower reproduce`, no data, no image), `provenance/session.json`
-and `provenance/transcript.jsonl`, and `SEAL.json` (`codeflower-audit verify .` checks it). Never datasets, never `audit/source/`.
+(with your review before sealing) and `provenance/transcript.jsonl`, and `SEAL.json` (`codeflower-audit verify .` checks it). Never datasets, never `audit/source/`.

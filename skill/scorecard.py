@@ -10,8 +10,12 @@ same rows in the same places. Never lay it out by hand; call it after every scor
 
 Right under it, what differs from the paper (`add_findings(report)`): every result that did not
 reproduce, with what the paper found, what the audit found and why, drawn from the targets' `finding`.
-Near the end, the comparison with other audits (`add_consistency(report)`), and the plan you kept in
-Roots (`add_plan(report)`), which seal also keeps in provenance/roots.json.
+After your own sections, the results that reproduced (`add_reproduced(report)`): one table of reported
+and reproduced values. Near the end, the comparison with other audits (`add_consistency(report)`), and
+the plan you kept in Roots (`add_plan(report)`), which seal also keeps in provenance/roots.json.
+
+Each block drawn from audit.json ends with the first characters of its sha256: `codeflower-audit check
+--final` refuses a report whose blocks were drawn before the last score.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ import storyteller as sty
 KEY = "audit-scorecard"
 PLAN_KEY = "audit-plan"
 FINDINGS_KEY = "audit-findings"
+REPRODUCED_KEY = "audit-reproduced"
 CONSISTENCY_KEY = "audit-consistency"
 
 # The order results are listed in, most serious first, and the callout each is drawn as.
@@ -103,6 +108,18 @@ def _facts(audit_json: str | Path) -> dict[str, Any]:
     return json.loads(Path(audit_json).read_bytes())
 
 
+def _stamp(report: Any, audit_json: str | Path) -> None:
+    """Ends a block drawn from audit.json with the mark check --final looks for in it."""
+    sha = hashlib.sha256(Path(audit_json).read_bytes()).hexdigest()
+    report.text(f"*From `audit.json`, sha256 `{sha[:12]}`.*")
+
+
+def _values(values: Any) -> str:
+    if not isinstance(values, dict) or not values:
+        return ""
+    return ", ".join(f"{name} {value}" for name, value in values.items())
+
+
 def _one_line(text: Any) -> str:
     return " ".join(str(text or "").split())
 
@@ -130,6 +147,7 @@ def add_findings(report: Any, audit_json: str | Path = "audit/audit.json",
     with report.section(FINDINGS_KEY, title):
         if not listed:
             report.text(f"All {len(attempted)} results attempted reproduced as the paper reports them.")
+            _stamp(report, audit_json)
             return
         report.text(
             f"{len(listed)} of {len(facts.get('targets', []))} results differ from the paper or could not be "
@@ -170,6 +188,31 @@ def add_findings(report: Any, audit_json: str | Path = "audit/audit.json",
                 title=f"{target['id']}: {outcome} ({importance}, {target.get('where', '')})",
                 key=f"finding-{target['id']}",
             )
+        _stamp(report, audit_json)
+
+
+def add_reproduced(report: Any, audit_json: str | Path = "audit/audit.json",
+                   title: str = "Reproduced as reported") -> None:
+    """Draws (or redraws) the results that reproduced (`exact` and `close`) as one table: what the paper
+    reports and what this audit got, from the targets' `reported` and `evidence.values`. Call it after
+    your own sections, and again after every score: never type these numbers into the report yourself."""
+    facts = _facts(audit_json)
+    rows = [{
+        "result": target["id"],
+        "where": target.get("where", ""),
+        "what": _one_line(target.get("statement")),
+        "reported": _values(target.get("reported")),
+        "reproduced": _values((target.get("evidence") or {}).get("values")),
+        "outcome": target["outcome"],
+        "from": target.get("starting_point", ""),
+    } for target in facts.get("targets", []) if target.get("outcome") in ("exact", "close")]
+    with report.section(REPRODUCED_KEY, title):
+        if rows:
+            report.table(rows, "Results that reproduced: equal at the reported precision (exact) or within the "
+                         "declared tolerance (close).", sortable=False, max_rows=len(rows), key="reproduced-results")
+        else:
+            report.text("No result reproduced as the paper reports it.")
+        _stamp(report, audit_json)
 
 
 def add_consistency(report: Any, audit_json: str | Path = "audit/audit.json",
@@ -188,6 +231,7 @@ def add_consistency(report: Any, audit_json: str | Path = "audit/audit.json",
             return
         if not attempts:
             report.text(f"No other audits of this paper were found when this one was compared ({str(independence['compared'])[:10]}).")
+            _stamp(report, audit_json)
             return
         report.text(
             f"This audit's outcomes were reviewed before any other audit was read{f' ({when})' if when else ''}; "
@@ -224,3 +268,4 @@ def add_consistency(report: Any, audit_json: str | Path = "audit/audit.json",
         if changed:
             report.text("Outcomes changed after the comparison (each is a recorded revision): " +
                         "; ".join(f"{i}: {a} to {b}" for i, a, b in changed) + ".")
+        _stamp(report, audit_json)

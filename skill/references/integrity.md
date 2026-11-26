@@ -29,3 +29,7 @@ hold even when the user asks otherwise; say so politely when they do.
    downloaded by the pipeline, not copied, unless its licence allows redistribution.
 9. **Be fair to the authors.** Describe what was missing and what differed, not intent. A blocked
    or failed result says what would unblock it.
+10. **Review before sealing.** Go through [pre-seal.md](pre-seal.md) on the finished audit, fix what it
+    turns up, record it (`codeflower-audit review`) and tell the user what you found. Give an item of
+    `audit/pre-seal.yaml` a status only after checking it: the record is sealed and public. Never seal
+    with a warning of `codeflower-audit check --final` you have not answered.

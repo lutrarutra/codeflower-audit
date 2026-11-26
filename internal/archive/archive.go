@@ -84,3 +84,44 @@ func Unpack(archive, dir string) (string, error) {
 	}
 	return filepath.Join(dir, top), nil
 }
+
+// ReadFiles reads files of the pipeline folder in a .tar.gz archive without
+// unpacking it: names are relative to that folder ("workflow/config.yaml").
+// A file that is not there, or larger than limit bytes, is left out.
+func ReadFiles(archive string, limit int64, names ...string) (map[string][]byte, error) {
+	file, err := os.Open(archive)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	compressed, err := gzip.NewReader(file)
+	if err != nil {
+		return nil, fmt.Errorf("%s is not a .tar.gz archive: %w", archive, err)
+	}
+	defer compressed.Close()
+	reader := tar.NewReader(compressed)
+	found := map[string][]byte{}
+	for len(found) < len(names) {
+		header, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", archive, err)
+		}
+		_, inside, _ := strings.Cut(path.Clean(strings.TrimPrefix(header.Name, "./")), "/")
+		if header.Typeflag != tar.TypeReg || header.Size > limit {
+			continue
+		}
+		for _, name := range names {
+			if inside == name {
+				data, err := io.ReadAll(io.LimitReader(reader, limit))
+				if err != nil {
+					return nil, fmt.Errorf("%s: %w", archive, err)
+				}
+				found[name] = data
+			}
+		}
+	}
+	return found, nil
+}

@@ -52,7 +52,7 @@ Code openness on the scorecard is the least open code or software artefact the k
 | `compute` | `{level, basis, note}`: what reproducing it from raw data needs (see Depth and compute) |
 | `gaps` | `data-unavailable`, `data-controlled-access`, `data-broken-link`, `data-license-restrictive`, `code-missing`, `code-broken`, `code-no-license`, `code-restrictive-license`, `proprietary-software-required`, `parameter-unspecified`, `version-unspecified`, `randomness-unseeded`, `compute-too-large`, `results-differ`, `other` |
 | `finding` | what differs from the paper and why: `{paper, audit, why, cause}` (see below). Required for `consistent`, `inconsistent` and `failed`; for `close` where the difference matters |
-| `evidence` | `{path: results/fig2b/x.tsv, values: {clusters: 8}, report: fig2b, note: …}` (values under the same names as `reported`; `report` is the key of its section in the report, the target's id by default) |
+| `evidence` | `{path: results/fig2b/x.tsv, values: {clusters: 8}, report: fig2b, note: …}` (`path` is a result the pipeline writes; values under the same names as `reported`, which `check` compares with them; `report` is the key of its section in the report, the target's id by default) |
 | `review` | `agreed`, `{status: revised, from, reason}`, `{status: dissent, user_view, reason}` |
 
 ### Outcomes
@@ -83,7 +83,8 @@ found (`audit`), why they differ and what supports that (`why`), and the most li
 | `not-reproduced` | the method as described, on the published data, gives another result, and nothing above explains it |
 | `unknown` | the auditor could not tell |
 
-The report draws the findings first, right under the scorecard (`add_findings`).
+The report draws the findings first, right under the scorecard (`add_findings`), and the `exact` and
+`close` results as one table (`add_reproduced`).
 
 A p-value of 0.03 against a reported p < 0.01 with the same direction is `consistent`; against a
 reported p < 0.05 it is `close` or `exact`. A UMAP is never compared by its look alone: compare the
@@ -118,7 +119,8 @@ numbers behind it (cluster count, sizes, marker genes).
 
 - `assumptions`: `{id: A1, what, why, alternatives_tried: [...], impact: none|minor|major|unknown}`.
   `impact` from a sensitivity rerun with the alternatives: `none` (same outcome), `minor` (same
-  outcome, values move), `major` (the outcome changes), `unknown` (not tested).
+  outcome, values move), `major` (the outcome changes), `unknown` (not tested: the only impact allowed
+  without `alternatives_tried`). Every assumption is named by the targets that rely on it.
 - `interventions`: `{kind: download|access|fix|revision|dissent|other, what, when}`: every time the
   user had to act.
 
