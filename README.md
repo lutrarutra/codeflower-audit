@@ -43,6 +43,9 @@ of every earlier format version, and a change to a format raises its version.
   same) and records the answers in `pre-seal.yaml`, sealed as `pre_seal_review` in
   `provenance/session.json`. Both stop `check --final` and `seal` only: `verify` accepts every earlier
   seal as before
+- `SEAL.json` `seal: 2` adds `report/report.pdf`, the report printed with `storyteller pdf` (the audit
+  registry shows it, never the HTML). `verify` still accepts `seal: 1` folders, which have only
+  `report/index.html`
 - `provenance/roots.json` (optional, `roots_sha256` in `SEAL.json`): the plan the auditor kept in code
   flower's Roots, as `codeflower-audit seal` reads it from `codeflower-roots tree --json`, without the chats
 - `storyteller_scripts.json`: the sha256 of every script storyteller inlines in reports, the only code

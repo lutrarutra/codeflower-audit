@@ -32,7 +32,8 @@ import (
 const (
 	AuditVersion = 1
 	Rubric       = 1
-	SealVersion  = 1
+	// SealVersion 2 adds report/report.pdf; Verify still accepts 1.
+	SealVersion = 2
 )
 
 // Vocabularies of the rubric (the skill's references/rubric.md explains them).

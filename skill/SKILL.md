@@ -195,6 +195,12 @@ plan and how the work went, never an outcome that is not also in `targets.yaml`.
    `add_scorecard`, `add_findings`, `add_reproduced` and `add_consistency` again (and `add_plan` once the
    plan is final) and finalize the report: each of these blocks carries the mark of the `audit.json` it
    was drawn from, and `check --final` refuses one drawn before the last score.
+
+   After the last finalize, **print it**: `storyteller pdf reports/audit/NAME.html` writes
+   `reports/audit/NAME.pdf` beside it (with this sandbox's browser: run `codeflower-browser install` first
+   if it says there is none). The sealed folder carries both, and the audit registry shows the PDF, so
+   look at it once: every chart drawn, nothing cut off. Print again after every change to the report;
+   `check --final` refuses a PDF older than the HTML.
 11. **Pack** the pipeline: `codeflower-repro pack pipelines/NAME` **without** `--bundle-data` (bundle
     only slim derived inputs whose licence allows it), test it with `codeflower-repro test`, and set
     `archive:` in paper.yaml to the archive's path.
@@ -235,6 +241,6 @@ plan and how the work went, never an outcome that is not also in `targets.yaml`.
 ## What the user gets
 
 `audit-SLUG/`: `README.md`, `audit.json` (scorecard, schema at
-https://docs.codeflower.app/schema/audit.json), `targets.tsv`, `report/index.html`, `pipeline/` and
+https://docs.codeflower.app/schema/audit.json), `targets.tsv`, `report/index.html` and `report/report.pdf`, `pipeline/` and
 `pipeline.tar.gz` (rerun with `codeflower reproduce`, no data, no image), `provenance/session.json`
 (with your review before sealing) and `provenance/transcript.jsonl`, and `SEAL.json` (`codeflower-audit verify .` checks it). Never datasets, never `audit/source/`.

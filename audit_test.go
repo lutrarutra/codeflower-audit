@@ -244,8 +244,20 @@ func finished(t *testing.T) (dir, work string) {
 	}
 	raw, _ := os.ReadFile(filepath.Join(dir, AuditFile))
 	os.WriteFile(report, []byte(reportFor(Mark(raw))), 0o644)
+	printed(t, report)
 	reviewed(t, dir)
 	return dir, work
+}
+
+// printed writes the report's PDF as `storyteller pdf` would, after the report.
+func printed(t *testing.T, report string) {
+	t.Helper()
+	pdf := ReportPDF(report)
+	if err := os.WriteFile(pdf, []byte("%PDF-1.7\n% the report, printed\n%%EOF\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Second)
+	os.Chtimes(pdf, later, later)
 }
 
 // reviewed answers every item of the review before sealing and records it for the audit as it is.
@@ -348,8 +360,8 @@ func TestSealStampsTheDeliverablesAndVerifyCatchesEdits(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
-	for _, name := range []string{"README.md", "audit.json", "targets.tsv", "report/index.html", "pipeline.tar.gz", "pipeline/workflow/Snakefile",
-		"provenance/session.json", "provenance/transcript.jsonl", "SEAL.json"} {
+	for _, name := range []string{"README.md", "audit.json", "targets.tsv", "report/index.html", "report/report.pdf", "pipeline.tar.gz",
+		"pipeline/workflow/Snakefile", "provenance/session.json", "provenance/transcript.jsonl", "SEAL.json"} {
 		if _, err := os.Stat(filepath.Join(folder, name)); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -405,6 +417,27 @@ func TestSealStampsTheDeliverablesAndVerifyCatchesEdits(t *testing.T) {
 	reseal(t, injected)
 	expect(injected, "a script that is not storyteller's")
 
+	// Seal 2 carries the report printed: without it, or with something else under its name, it fails.
+	unprinted := clone("unprinted")
+	os.Remove(filepath.Join(unprinted, "report", "report.pdf"))
+	reseal(t, unprinted)
+	expect(unprinted, "report/report.pdf is missing")
+	notPDF := clone("not-pdf")
+	os.WriteFile(filepath.Join(notPDF, "report", "report.pdf"), []byte("<html>"), 0o644)
+	reseal(t, notPDF)
+	expect(notPDF, "report/report.pdf is not a PDF")
+	// A seal 1 folder (before the PDF) still verifies: every release verifies what earlier ones sealed.
+	first := clone("seal-1")
+	os.Remove(filepath.Join(first, "report", "report.pdf"))
+	sealJSON := readJSON(t, filepath.Join(first, "SEAL.json"))
+	sealJSON["seal"] = 1
+	data, _ := Canonical(sealJSON)
+	os.WriteFile(filepath.Join(first, "SEAL.json"), data, 0o644)
+	reseal(t, first)
+	if problems := Verify(first); len(problems) > 0 {
+		t.Errorf("a seal 1 folder fails: %v", problems)
+	}
+
 	// Sealing again replaces the folder and names the seal it replaces.
 	_, again, err := Seal(dir, SealOptions{Out: out, Transcript: transcript, Now: time.Unix(60, 0)})
 	if err != nil {
@@ -457,6 +490,34 @@ func TestSealRefusesStaleScoresAndReports(t *testing.T) {
 	_, _, err = Seal(dir, SealOptions{Out: filepath.Join(work, "out"), Now: time.Unix(0, 0)})
 	if problems, ok := err.(*ProblemsError); !ok || !strings.Contains(strings.Join(problems.Problems, "\n"), "the scorecard is missing or older than audit.json") {
 		t.Fatalf("err %v", err)
+	}
+}
+
+func TestSealNeedsTheReportPrintedAfterItsLastChange(t *testing.T) {
+	problemsNow := func(dir string) string {
+		facts, err := Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(FinalProblems(dir, facts), "\n")
+	}
+	dir, work := finished(t)
+	report := filepath.Join(work, "report.html")
+	pdf := filepath.Join(work, "report.pdf")
+
+	os.Remove(pdf)
+	if problems := problemsNow(dir); !strings.Contains(problems, "report.pdf is missing: run `storyteller pdf") {
+		t.Errorf("missing PDF passes:\n%s", problems)
+	}
+	os.WriteFile(pdf, []byte("<html>not a pdf</html>"), 0o644)
+	if problems := problemsNow(dir); !strings.Contains(problems, "report.pdf is not a PDF") {
+		t.Errorf("a PDF that is not one passes:\n%s", problems)
+	}
+	printed(t, report)
+	earlier := time.Now().Add(-time.Hour)
+	os.Chtimes(pdf, earlier, earlier)
+	if problems := problemsNow(dir); !strings.Contains(problems, "report.pdf is older than the report") {
+		t.Errorf("a PDF printed before the report's last change passes:\n%s", problems)
 	}
 }
 
@@ -647,6 +708,7 @@ func finalAfter(t *testing.T, change func(report string) string) string {
 	path := filepath.Join(work, "report.html")
 	page, _ := os.ReadFile(path)
 	os.WriteFile(path, []byte(change(string(page))), 0o644)
+	printed(t, path)
 	facts, err := Load(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -704,6 +766,7 @@ func TestFinalNeedsSkippedResultsAndTheComparisonInTheReport(t *testing.T) {
 	// fig3 is in the plan and the scorecard's counts only: the auditor's own text never names it.
 	page := strings.Replace(reportFor(Mark(raw)), `<div id="b-audit-plan">`, `<div id="b-audit-plan">fig3`, 1)
 	os.WriteFile(report, []byte(page), 0o644)
+	printed(t, report)
 	facts, _ := Load(dir)
 	problems := strings.Join(FinalProblems(dir, facts), "\n")
 	for _, want := range []string{"fig3 (skipped) is not in the report", `"Other audits of this paper" is missing or older`} {

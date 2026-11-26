@@ -112,8 +112,9 @@ must be decided and audit.json current, as seal requires, and:
   the report  is final, its scorecard, findings, reproduced results and
               comparison with other audits are drawn from this audit.json, it
               has a summary, a section for every result that differs and names
-              every skipped one, and it is safe (only storyteller's scripts,
-              nothing loaded from outside the file)
+              every skipped one, it is safe (UTF-8, only storyteller's scripts,
+              nothing loaded from outside the file), and its PDF (beside it,
+              from storyteller pdf) was printed after its last change
   the pipeline  is packed, every parameter in its workflow/config.yaml has a
               comment saying where it comes from, and every result a target
               gives as evidence is one it writes (expected/checksums.tsv)
@@ -182,7 +183,7 @@ means. The same facts always give the same bytes.`,
 			data, _ := os.ReadFile(filepath.Join(dir, audit.AuditFile))
 			scores := card["scores"].(map[string]any)
 			fmt.Fprintf(out, "Wrote %s (sha256 %s)\n  %s\n", filepath.Join(dir, audit.AuditFile), audit.Mark(data), scores["headline"])
-			fmt.Fprintln(out, "  Now redraw the report's scorecard and findings (add_scorecard, add_findings) and finalize the report.")
+			fmt.Fprintln(out, "  Now redraw the report's scorecard and findings (add_scorecard, add_findings), finalize the report and print it (storyteller pdf).")
 			return nil
 		},
 	}
@@ -242,7 +243,8 @@ func auditSealCommand() *cobra.Command {
 		Use:   "seal",
 		Short: "Assemble an audit's public folder and stamp it",
 		Long: `Check everything check --final checks, then assemble audit-SLUG/ in the output
-folder: README.md, audit.json, targets.tsv, report/index.html, the pipeline
+folder: README.md, audit.json, targets.tsv, report/index.html and
+report/report.pdf (the report printed), the pipeline
 (pipeline/ and pipeline.tar.gz), provenance/ (session.json with the review
 before sealing, and the chat's transcript, which the code flower worker
 supplies, redacted) and SEAL.json, the
@@ -349,8 +351,9 @@ func auditVerifyCommand() *cobra.Command {
 		Long: `Check a sealed audit folder (a clone of its GitHub repository): that every file
 matches SEAL.json, that audit.json's scores follow from its facts with the
 rubric, that targets.tsv and the report's scorecard come from this audit.json,
-that the report runs no code of its own and loads nothing from outside, and
-that every revised or disputed outcome appears in the transcript.`,
+that the report runs no code of its own and loads nothing from outside, that
+a seal 2 folder has the report's PDF (seal 1 folders, from before, have only
+the HTML), and that every revised or disputed outcome appears in the transcript.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(command *cobra.Command, args []string) error {
 			folder := "."

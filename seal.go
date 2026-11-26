@@ -30,6 +30,7 @@ const AuditFile = "audit.json"
 const (
 	sealFile       = "SEAL.json"
 	reportFile     = "report/index.html"
+	reportPDF      = "report/report.pdf"
 	archiveFile    = "pipeline.tar.gz"
 	transcriptFile = "provenance/transcript.jsonl"
 	sessionFile    = "provenance/session.json"
@@ -47,6 +48,41 @@ var tsvColumns = []string{"id", "kind", "importance", "where", "outcome", "start
 func SHA256(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+// ReportPDF is where the report's PDF is expected: beside its HTML, under the
+// same name, as `storyteller pdf` writes it.
+func ReportPDF(report string) string {
+	return strings.TrimSuffix(report, filepath.Ext(report)) + ".pdf"
+}
+
+// pdfProblems: the report's PDF exists, is a PDF, and was printed from the
+// report as it is now (not before its last change).
+func pdfProblems(report string) []string {
+	pdf := ReportPDF(report)
+	again := "run `storyteller pdf " + report + "` after the report's last finalize"
+	info, err := os.Stat(pdf)
+	if err != nil {
+		return []string{pdf + " is missing: " + again}
+	}
+	if !isPDF(pdf) {
+		return []string{pdf + " is not a PDF: " + again}
+	}
+	if html, err := os.Stat(report); err == nil && info.ModTime().Before(html.ModTime()) {
+		return []string{pdf + " is older than the report: " + again}
+	}
+	return nil
+}
+
+func isPDF(path string) bool {
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	head := make([]byte, 5)
+	n, _ := io.ReadFull(file, head)
+	return n == 5 && string(head) == "%PDF-"
 }
 
 // Mark is the part of audit.json's sha256 the report's scorecard shows, so a
@@ -110,6 +146,7 @@ func deliverableProblems(dir string, facts Facts) []string {
 		for _, problem := range append(ReportContentProblems(page, facts, Mark(data)), ReportProblems(page)...) {
 			problems = append(problems, report+": "+problem)
 		}
+		problems = append(problems, pdfProblems(report)...)
 	}
 	if archive := str(facts.Paper["archive"]); archive == "" {
 		problems = append(problems, "paper.yaml: archive is not set to the packed pipeline (codeflower-repro pack)")
@@ -210,6 +247,7 @@ func Seal(dir string, options SealOptions) (string, map[string]any, error) {
 		func() error { return write(AuditFile, raw) },
 		func() error { return write(tsvFile, tsv) },
 		func() error { return copyFile(reportFile, str(facts.Paper["report"])) },
+		func() error { return copyFile(reportPDF, ReportPDF(str(facts.Paper["report"]))) },
 		func() error { return copyFile(archiveFile, archive) },
 		func() error { return unpackPipeline(archive, folder) },
 		func() error { return write(sessionFile, sessionJSON) },
@@ -456,7 +494,8 @@ func Readme(card map[string]any, transcript, roots bool) []byte {
 		badges = []string{"none"}
 	}
 	fmt.Fprintf(&b, "\nBadges: %s\n\n## What is here\n\n", strings.Join(badges, ", "))
-	b.WriteString("- `report/index.html`: the audit report; download it and open it in a browser.\n")
+	b.WriteString("- `report/index.html`: the audit report; download it and open it in a browser. " +
+		"`report/report.pdf`: the same report printed.\n")
 	b.WriteString("- `audit.json`: every fact and score with what it means, machine readable " +
 		"([schema](https://docs.codeflower.app/schema/audit.json)); `targets.tsv`: one row per result checked.\n")
 	b.WriteString("- `pipeline/` and `pipeline.tar.gz`: what the audit ran, without data or image; rerun it with " +
@@ -488,7 +527,8 @@ func Verify(folder string) []string {
 	if err := json.Unmarshal(sealData, &seal); err != nil {
 		return []string{"SEAL.json is not JSON"}
 	}
-	if version, _ := integer(seal["seal"]); version != SealVersion {
+	version, _ := integer(seal["seal"])
+	if version < 1 || version > SealVersion {
 		add("SEAL.json: seal version %v is not one this codeflower knows", seal["seal"])
 	}
 	files, err := sealedFiles(folder)
@@ -560,6 +600,14 @@ func Verify(folder string) []string {
 		}
 		for _, problem := range ReportProblems(page) {
 			add("report/index.html: %s", problem)
+		}
+	}
+	// Seal 2 carries the report printed; seal 1 folders have only the HTML.
+	if version >= 2 {
+		if _, err := os.Stat(filepath.Join(folder, reportPDF)); err != nil {
+			add("%s is missing", reportPDF)
+		} else if !isPDF(filepath.Join(folder, reportPDF)) {
+			add("%s is not a PDF", reportPDF)
 		}
 	}
 	if want := str(seal["transcript_sha256"]); want != "" {

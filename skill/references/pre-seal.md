@@ -22,7 +22,7 @@ show.
    YAML, a wrong sentence in the report script, a parameter in the pipeline. Never edit `audit.json` or
    the report's HTML. After a fix: `codeflower-audit score` when a fact changed, redraw the fixed blocks
    (`add_scorecard`, `add_findings`, `add_reproduced`, `add_consistency`, `add_plan`), finalize the
-   report, and pack again when the pipeline changed. A fix that changes an outcome is a revision: it goes
+   report, print it again (`storyteller pdf`), and pack again when the pipeline changed. A fix that changes an outcome is a revision: it goes
    back to the user first (step 7 of the workflow), with `review: {status: revised, …}`.
 5. Give each item its `status` in `audit/pre-seal.yaml`, only after you checked it:
 
@@ -52,7 +52,7 @@ Do not redo these by hand; fix what it reports.
   `unknown` lists the alternatives that were rerun.
 - `audit.json` is current. The report is final, safe, and its scorecard, findings, reproduced results and
   comparison with other audits were drawn from this `audit.json`; it has a summary, the section each
-  finding links to, and names every skipped result.
+  finding links to, and names every skipped result. Its PDF beside it was printed after its last change.
 - Every parameter in the pipeline's `workflow/config.yaml` has a comment; every `evidence.path` is a result
   the packed pipeline writes; no line of work in Roots is still active or blocked, and the report shows
   the plan.
