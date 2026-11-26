@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	utf16pkg "unicode/utf16"
 )
 
 // copyDir copies a testdata folder into a new temporary folder.
@@ -480,6 +481,13 @@ func TestReportProblemsAcceptStorytellerAndRejectInjections(t *testing.T) {
 		`<meta http-equiv="refresh" content="0;url=https://evil.example">`: "<meta http-equiv> is not allowed",
 		`<form action="https://evil.example"><input></form>`:               "<form> is not allowed",
 		`<div style="background:url(https://example.org/x.png)"></div>`:    "a style attribute loads",
+		// Browsers drop tabs, newlines and leading control characters from a URL.
+		`<a href="java&#9;script:alert(1)">x</a>`:                                                        "runs code",
+		`<a href="&#1;javascript:alert(1)">x</a>`:                                                        "runs code",
+		`<a href="ftp://example.org/x">x</a>`:                                                            "is not a link to the web, mail or within the report",
+		`<svg><a><animate attributeName="href" values="x;javascript:alert(1)"/><text>x</text></a></svg>`: "animates a link's href",
+		`<svg><a><set attributeName="xlink:href" to="javascript:alert(1)"/></a></svg>`:                   "animates a link's href",
+		`<meta charset="iso-2022-jp">`:                                                                   "a report must be UTF-8",
 	}
 	for injection, want := range cases {
 		changed := bytes.Replace(page, []byte("</body>"), []byte(injection+"</body>"), 1)
@@ -492,6 +500,22 @@ func TestReportProblemsAcceptStorytellerAndRejectInjections(t *testing.T) {
 	linked := bytes.Replace(page, []byte("</body>"), []byte(`<a href="https://doi.org/10.1/x">paper</a></body>`), 1)
 	if problems := ReportProblems(linked); len(problems) > 0 {
 		t.Errorf("a link was rejected: %v", problems)
+	}
+	// A browser reads a page with a UTF-16 byte-order mark as UTF-16, whatever the
+	// server says; the parser here would see only text and miss the script.
+	script := "<p>x</p><script>alert(1)</script>"
+	utf16 := []byte{0xFF, 0xFE}
+	for _, unit := range utf16pkg.Encode([]rune(script)) {
+		utf16 = append(utf16, byte(unit), byte(unit>>8))
+	}
+	for name, encoded := range map[string][]byte{
+		"UTF-16":   utf16,
+		"Latin-1":  []byte("<p>caf\xe9</p>"),
+		"NUL byte": []byte("<p>a\x00b</p>"),
+	} {
+		if problems := ReportProblems(encoded); len(problems) == 0 {
+			t.Errorf("%s: a page that is not plain UTF-8 passed", name)
+		}
 	}
 }
 
