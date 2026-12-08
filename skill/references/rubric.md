@@ -52,7 +52,7 @@ Code openness on the scorecard is the least open code or software artefact the k
 | `compute` | `{level, basis, note}`: what reproducing it from raw data needs (see Depth and compute) |
 | `gaps` | `data-unavailable`, `data-controlled-access`, `data-broken-link`, `data-license-restrictive`, `code-missing`, `code-broken`, `code-no-license`, `code-restrictive-license`, `proprietary-software-required`, `parameter-unspecified`, `version-unspecified`, `randomness-unseeded`, `compute-too-large`, `results-differ`, `other` |
 | `finding` | what differs from the paper and why: `{paper, audit, why, cause}` (see below). Required for `consistent`, `inconsistent` and `failed`; for `close` where the difference matters |
-| `evidence` | `{path: results/fig2b/x.tsv, values: {clusters: 8}, report: fig2b, note: …}` (`path` is a result the pipeline writes; values under the same names as `reported`, which `check` compares with them; `report` is the key of its section in the report, the target's id by default) |
+| `evidence` | `{path: results/fig2b/x.tsv, report: fig2b, note: …}` (`path` is a result the pipeline writes, `results/<id>/values.json` by default; `values` are read from `results/<id>/values.json`, which a step of the pipeline writes under the same names as `reported`: never type them; `check` compares them with `reported`; `report` is the key of its section in the report, the target's id by default) |
 | `review` | `agreed`, `{status: revised, from, reason}`, `{status: dissent, user_view, reason}` |
 
 ### Outcomes

@@ -38,7 +38,6 @@ type ReviewGroup struct {
 // rest). A test keeps the two lists the same.
 var ReviewChecklist = []ReviewGroup{
 	{"The facts against the evidence", []ReviewItem{
-		{"values-current", "Each target's evidence.values are the numbers in its result file now, after the last pipeline run."},
 		{"reported-as-printed", "Each reported value is what the paper prints, at its precision, in the place `where` names."},
 		{"outcomes-follow-rubric", "Each outcome is the one the rubric gives for these values and this tolerance."},
 		{"targets-complete", "The targets are still what the paper's conclusions rest on; what was left out is skipped or blocked, with why."},
@@ -61,7 +60,7 @@ var ReviewChecklist = []ReviewGroup{
 	}},
 	{"The pipeline", []ReviewItem{
 		{"config-sources-real", "Each comment in config.yaml names a real source: a section of the paper, the authors' file and line, or a declared assumption."},
-		{"no-paper-inputs", "No result of the paper is an input, and nothing was tuned towards the paper after comparing (integrity rules 2 and 3)."},
+		{"no-paper-inputs", "No result of the paper is an input, and nothing was tuned towards the paper after comparing (integrity rules 3 and 4)."},
 		{"archive-tested", "codeflower-repro test passed on the archive that paper.yaml names, after the last change."},
 		{"archive-contents", "The archive holds no data or code whose licence forbids redistribution, and nothing from audit/source/."},
 	}},
@@ -100,7 +99,7 @@ func loadReview(dir string) (*review, error) {
 		out.reviewed = stamp
 	}
 	for id, item := range mapOf(mapping["items"]) {
-		// `values-current: ok` is short for {status: ok}.
+		// `summary-matches: ok` is short for {status: ok}.
 		answer := reviewAnswer{Status: str(item)}
 		if fields, ok := item.(map[string]any); ok {
 			answer = reviewAnswer{Status: str(fields["status"]), Note: strings.TrimSpace(str(fields["note"]))}

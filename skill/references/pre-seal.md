@@ -54,7 +54,9 @@ Do not redo these by hand; fix what it reports.
   comparison with other audits were drawn from this `audit.json`; it has a summary, the section each
   finding links to, and names every skipped result. Its PDF beside it was printed after its last change.
 - Every parameter in the pipeline's `workflow/config.yaml` has a comment; every `evidence.path` is a result
-  the packed pipeline writes; no line of work in Roots is still active or blocked, and the report shows
+  the packed pipeline writes; every value the audit records (each attempted target with `reported` or
+  `evidence.values`) is the one the packed pipeline wrote in `results/<id>/values.json`, as its reference
+  copy in the archive shows; no line of work in Roots is still active or blocked, and the report shows
   the plan.
 - The review below is recorded (`audit/pre-seal.yaml`) for the `audit.json`, report and archive as they
   are now.
@@ -68,8 +70,6 @@ Each item has its id in `audit/pre-seal.yaml`.
 
 ### The facts against the evidence
 
-- [ ] `values-current`: Each target's `evidence.values` are the numbers in the result file at
-      `evidence.path` **now**, after the last pipeline run, not those of an earlier run.
 - [ ] `reported-as-printed`: Each `reported` value is what the paper prints, at its precision, from the
       place `where` names. Look it up again in `audit/source/`.
 - [ ] `outcomes-follow-rubric`: Each outcome is the one the rubric gives for these values and this
@@ -117,7 +117,7 @@ Each item has its id in `audit/pre-seal.yaml`.
       the file and line are in the authors' code at the pinned commit, the assumption id is declared. A
       comment that only describes the parameter is not a source.
 - [ ] `no-paper-inputs`: No reported value, cluster label or figure coordinate of the paper is an input
-      anywhere (rule 2), and nothing was tuned towards the paper after comparing (rule 3): the declared
+      anywhere (rule 3), and nothing was tuned towards the paper after comparing (rule 4): the declared
       choice is still the result, the alternatives are recorded.
 - [ ] `archive-tested`: `codeflower-repro test` passed on the archive that `archive:` points at, after the
       last change.

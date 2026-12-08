@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -92,6 +92,25 @@ test('compare flags differing outcomes and values, and keeps the explanations', 
   const saved = readdirSync(join(dir, 'good', 'earlier'));
   assert.equal(saved.length, 1);
   assert.match(readFileSync(join(dir, 'good', 'earlier', saved[0]), 'utf8'), /"outcome": "inconsistent"/);
+});
+
+test('compare reads the values of this audit from its pipeline, not only from targets.yaml', { skip }, (t) => {
+  const { dir, run } = setup(t);
+  const good = copyFixture(dir, 'good');
+  const other = copyFixture(dir, 'good', 'other');
+  writeAuditJson(other);
+  // The values are not typed: a step of the pipeline wrote them.
+  const targets = readFileSync(join(good, 'targets.yaml'), 'utf8');
+  writeFileSync(join(good, 'targets.yaml'), targets.replace(', values: {clusters: 8}}', '}'));
+  const paper = readFileSync(join(good, 'paper.yaml'), 'utf8');
+  writeFileSync(join(good, 'paper.yaml'), paper.replace(/^pipeline:.*$/m, 'pipeline: pipelines/atlas'));
+  const values = join(dir, 'pipelines', 'atlas', 'results', 'fig1b');
+  mkdirSync(values, { recursive: true });
+  writeFileSync(join(values, 'values.json'), '{"clusters": 12}');
+  ok(run('compare', '--dir', 'good', 'other'));
+  const consistency = readFileSync(join(good, 'consistency.yaml'), 'utf8');
+  assert.match(consistency, /target: fig1b\n {2}attempt: other\n {2}kind: disagree-values/);
+  assert.match(consistency, /clusters:\n {4}- 12(\.0)?\n {4}- 8/);
 });
 
 test('compare waits until every outcome is reviewed, and names outcomes changed after it', { skip }, (t) => {

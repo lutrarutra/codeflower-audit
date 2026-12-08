@@ -98,19 +98,30 @@ plan and how the work went, never an outcome that is not also in `targets.yaml`.
    `codeflower-audit check` validates as you go.
 4. **Plan each target**: the data and the method source (`paper`, `author-code` or `assumed`). Where
    data needs registration or approval, or a download only the user can do, ask the user; log each
-   such request in `interventions`. A target you cannot attempt is `blocked`, with its gaps. If a
+   such request in `interventions`. A file the user downloaded for you because no program can (a bot
+   check, a sign-in, an access agreement) goes into the pipeline as a **manual** input:
+   `codeflower-repro data add pipelines/NAME data/raw/FILE --url PAGE --manual "STEPS"`, with the steps
+   a person takes on that page, so whoever reruns the audit gets the same file the same way. A target you cannot attempt is `blocked`, with its gaps. If a
    step turns out bigger than estimated, stop and ask the user before going on or going lower.
-5. **Build the pipeline** with the codeflower-reproduce skill: `pipelines/NAME/`, one rule group per
-   target, outputs under `results/<target-id>/`, every parameter in `config.yaml` with a comment
-   saying where it comes from (paper section, author's file and line, or assumption id). Declare each
+5. **Build the pipeline** with the codeflower-reproduce skill: `pipelines/NAME/` (set `pipeline:` in
+   paper.yaml to it), one rule group per target, outputs under `results/<target-id>/`, every parameter
+   in `config.yaml` with a comment saying where it comes from (paper section, author's file and line,
+   or assumption id). **Everything the audit records is computed by this pipeline**: each target with
+   values ends in a step that writes `results/<target-id>/values.json`, one JSON object under the same
+   names as `reported` (`{"clusters": 8, "hr": 1.79, "p": 0.004}`; for a claim, the statistic and the
+   p-value it rests on). Explore however you like, but run what you record through the pipeline. So are
+   the alternatives you try for an assumption: a setting in `config.yaml` and a rule that writes
+   `results/<target-id>/alt-<assumption>-<name>/values.json`, never a one-off run. Declare each
    assumption in `paper.yaml` **before** comparing with the paper. The authors' code goes in through
    the data manifest (URL at a pinned commit, with sha256), not copied, unless its licence allows
    redistribution.
 6. **Compare** each target with the paper (see the rubric for what counts as `exact`, `close`,
    `consistent` …): numbers against the tolerance, claims by direction and significance, figures by a
    written comparison of what they show. Where you ran a target from raw data, set its `compute` from what
-   the run took (Snakemake's benchmarks, batch job records) with `basis: measured`. Record `outcome`, `gaps` and `evidence` (result path, the
-   values you got under the same names as `reported`, and the report section). When you tried
+   the run took (Snakemake's benchmarks, batch job records) with `basis: measured`. Record `outcome`, `gaps` and `evidence` (the result path when
+   it is not `values.json`, and the report section). **Never type the values**: `check` and `score` read
+   `evidence.values` from `results/<target-id>/values.json` in the pipeline folder, so run the pipeline
+   before you check; values in `targets.yaml` that differ from that file are an error. When you tried
    alternatives for an assumption, record them and set its `impact`; the declared choice stays the
    result.
 
@@ -201,9 +212,12 @@ plan and how the work went, never an outcome that is not also in `targets.yaml`.
    if it says there is none). The sealed folder carries both, and the audit registry shows the PDF, so
    look at it once: every chart drawn, nothing cut off. Print again after every change to the report;
    `check --final` refuses a PDF older than the HTML.
-11. **Pack** the pipeline: `codeflower-repro pack pipelines/NAME` **without** `--bundle-data` (bundle
-    only slim derived inputs whose licence allows it), test it with `codeflower-repro test`, and set
-    `archive:` in paper.yaml to the archive's path.
+11. **Pack** the pipeline: `codeflower-repro freeze` (it keeps a copy of every `values.json` in the
+    archive), then `codeflower-repro pack pipelines/NAME` **without** `--bundle-data` (bundle only slim
+    derived inputs whose licence allows it), test it with `codeflower-repro test` (with `--data
+    pipelines/NAME` when it has manual inputs), and set `archive:` in paper.yaml to the archive's path.
+    `check --final` compares every value in the facts with the archive's copy: after any rerun, freeze
+    and pack again.
 12. **Review before sealing**: never skip this; `seal` refuses an audit without its record. Conclude
     every idea of the audit in Roots and redraw the plan (`add_plan`), then follow
     [references/pre-seal.md](references/pre-seal.md):
@@ -212,7 +226,8 @@ plan and how the work went, never an outcome that is not also in `targets.yaml`.
       every result that differs and names every skipped one, that it runs only storyteller's own scripts
       and loads nothing from outside the file (no raw HTML blocks with scripts, no external images), that
       every parameter in the pipeline's `config.yaml` has a source comment, that every `evidence.path` is
-      a result the packed pipeline writes, and that no line of work in Roots is still open. Fix its
+      a result the packed pipeline writes, that every recorded value is the one the packed pipeline wrote
+      in `results/<id>/values.json`, and that no line of work in Roots is still open. Fix its
       errors and answer its warnings.
     - `codeflower-audit review` writes the checklist for what only you can judge, `audit/pre-seal.yaml`:
       the values against the result files, the findings against their evidence, the summary and every
@@ -243,7 +258,9 @@ plan and how the work went, never an outcome that is not also in `targets.yaml`.
 
 ## What the user gets
 
-`audit-SLUG/`: `README.md`, `audit.json` (scorecard, schema at
+`audit-SLUG/`: `README.md` (the scorecard, what is where, and **How to rerun**, which seal writes from
+the pipeline: the command, every input with how to get it, those to download by hand with their steps,
+the environment, and what each result needs; never write it yourself), `audit.json` (scorecard, schema at
 https://docs.codeflower.app/schema/audit.json), `targets.tsv`, `report/index.html` and `report/report.pdf`, `pipeline/` and
 `pipeline.tar.gz` (rerun with `codeflower reproduce`, no data, no image), `provenance/session.json`
 (with your review before sealing) and `provenance/transcript.jsonl`, and `SEAL.json` (`codeflower-audit verify .` checks it). Never datasets, never `audit/source/`.

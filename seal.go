@@ -263,7 +263,9 @@ func Seal(dir string, options SealOptions) (string, map[string]any, error) {
 			}
 			return write(rootsFile, options.Roots)
 		},
-		func() error { return write("README.md", Readme(card, options.Transcript != nil, options.Roots != nil)) },
+		func() error {
+			return write("README.md", Readme(card, options.Transcript != nil, options.Roots != nil, filepath.Join(folder, "pipeline")))
+		},
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {
@@ -440,8 +442,9 @@ func TargetsTSV(card map[string]any) ([]byte, error) {
 	return buffer.Bytes(), writer.Error()
 }
 
-// Readme is the sealed folder's README: the scorecard rows as a table, and what is where.
-func Readme(card map[string]any, transcript, roots bool) []byte {
+// Readme is the sealed folder's README: the scorecard rows as a table, what
+// is where, and how to rerun the pipeline folder it seals (see rerun.go).
+func Readme(card map[string]any, transcript, roots bool, pipeline string) []byte {
 	paper, scores := mapOf(card["paper"]), mapOf(card["scores"])
 	var b strings.Builder
 	title := str(paper["title"])
@@ -498,8 +501,8 @@ func Readme(card map[string]any, transcript, roots bool) []byte {
 		"`report/report.pdf`: the same report printed.\n")
 	b.WriteString("- `audit.json`: every fact and score with what it means, machine readable " +
 		"([schema](https://docs.codeflower.app/schema/audit.json)); `targets.tsv`: one row per result checked.\n")
-	b.WriteString("- `pipeline/` and `pipeline.tar.gz`: what the audit ran, without data or image; rerun it with " +
-		"`codeflower reproduce pipeline.tar.gz --output DIR`.\n")
+	b.WriteString("- `pipeline/` and `pipeline.tar.gz`: the Snakemake pipeline the audit ran, without data or image " +
+		"(see How to rerun).\n")
 	b.WriteString("- `provenance/`: the auditor, versions, interventions, revisions and dissents")
 	if roots {
 		b.WriteString(", the plan the auditor kept (`roots.json`: each line of work, its todos and conclusion)")
@@ -508,7 +511,9 @@ func Readme(card map[string]any, transcript, roots bool) []byte {
 		b.WriteString(", and the audit chat (redacted)")
 	}
 	b.WriteString(".\n- `SEAL.json`: the sha256 of every file. Check them, and that the scores follow from the facts, with " +
-		"`codeflower-audit verify .`\n\nDo not edit these files: an edit breaks the seal. To change the audit, reopen it " +
+		"`codeflower-audit verify .`\n")
+	b.WriteString(rerunSection(card, pipeline))
+	b.WriteString("\nDo not edit these files: an edit breaks the seal. To change the audit, reopen it " +
 		"in code flower and seal it again.\n")
 	return []byte(b.String())
 }
@@ -601,6 +606,10 @@ func Verify(folder string) []string {
 		for _, problem := range ReportProblems(page) {
 			add("report/index.html: %s", problem)
 		}
+	}
+	// Seal 3: pipeline/ is the archive unpacked, and the values in audit.json are those it wrote.
+	if version >= 3 {
+		problems = append(problems, pipelineProblems(folder, card)...)
 	}
 	// Seal 2 carries the report printed; seal 1 folders have only the HTML.
 	if version >= 2 {

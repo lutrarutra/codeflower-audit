@@ -221,7 +221,28 @@ def load(audit_dir):
         raise Failure(f"{audit_dir / 'paper.yaml'} is not a mapping")
     if not isinstance(targets, list):
         raise Failure(f"{audit_dir / 'targets.yaml'} is not a list of targets")
+    fill_values(paper, targets)
     return paper, targets, consistency or {}
+
+
+def fill_values(paper, targets):
+    """Each target's values from the pipeline, as codeflower-audit's Load reads them: a step writes them to
+    results/<id>/values.json in the pipeline folder paper.yaml names, and nobody types them."""
+    pipeline = paper.get("pipeline")
+    if not pipeline:
+        return
+    for target in targets:
+        if not isinstance(target, dict) or not target.get("id"):
+            continue
+        path = Path(pipeline) / "results" / str(target["id"]) / "values.json"
+        try:
+            values = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(values, dict):
+            if not isinstance(target.get("evidence"), dict):
+                target["evidence"] = {}
+            target["evidence"]["values"] = values
 
 
 # --- earlier audits ---------------------------------------------------------------------------------

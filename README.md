@@ -38,6 +38,12 @@ audit is often sealed by one release and verified by another: every release must
 of every earlier format version, and a change to a format raises its version.
 
 - `audit.schema.json`: the schema of `audit.json` (published at https://docs.codeflower.app/schema/audit.json)
+- `results/<id>/values.json` in the audit's pipeline: one JSON object of what a target reproduced, under the
+  names of its `reported` values. `check` and `score` read `evidence.values` from it; codeflower-repro
+  `freeze` keeps a copy in `expected/reference/`, which `check --final` (in the archive) and `verify`
+  (from seal 3, in `pipeline/`) compare with `audit.json`
+- `SEAL.json` versions: 2 adds `report/report.pdf`; 3 makes `pipeline/` the archive unpacked and every value
+  one the pipeline wrote, both checked by `verify`, and adds How to rerun to the README
 - `skill/references/rubric.md`: the scales and vocabularies, which `facts.go` and `rubric.go` apply
 - `skill/references/pre-seal.md`: the auditor's review before sealing. `final.go` is the part of it a
   program decides; `review.go` has the checklist for the rest (the same items, which a test keeps the

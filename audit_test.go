@@ -235,8 +235,9 @@ func finished(t *testing.T) (dir, work string) {
 	}
 	os.WriteFile(filepath.Join(dir, "source", "paper.pdf"), []byte("the paper, under copyright"), 0o644)
 	archive := filepath.Join(work, "atlas.tar.gz")
-	writeArchive(t, archive, map[string]string{"atlas/codeflower-repro.yaml": "codeflower_repro: 1\n", "atlas/workflow/Snakefile": "rule all:\n"})
+	writeArchive(t, archive, atlasPipeline(work))
 	report := filepath.Join(work, "report.html")
+	edit(t, filepath.Join(dir, "paper.yaml"), "pipeline: pipelines/atlas", "pipeline: "+filepath.Join(work, "atlas"))
 	edit(t, filepath.Join(dir, "paper.yaml"), "archive: null", "archive: "+archive)
 	edit(t, filepath.Join(dir, "paper.yaml"), "report: null", "report: "+report)
 	if _, _, err := Score(dir); err != nil {
@@ -247,6 +248,38 @@ func finished(t *testing.T) (dir, work string) {
 	printed(t, report)
 	reviewed(t, dir)
 	return dir, work
+}
+
+// atlasValues are what the pipeline of testdata/good writes in results/<id>/values.json.
+var atlasValues = map[string]string{"fig1b": `{"clusters": 8}`, "table1": `{"total": 2638}`, "claim-1": `{"p": 0.03}`}
+
+// atlasPipeline writes the pipeline folder of testdata/good in work/atlas, as the auditor ran it in
+// place (its results), and returns the files of its archive, as codeflower-repro packs it: the
+// workflow, an input by hand, every result's checksum and a reference copy of each values.json.
+func atlasPipeline(work string) map[string]string {
+	files := map[string]string{
+		"atlas/codeflower-repro.yaml": "codeflower_repro: 1\ntitle: Atlas\nplatform: linux/amd64\n" +
+			"image: {ref: 'ghcr.io/example/sandbox:1', digest: 'sha256:feed'}\n" +
+			"environment: {python: env/requirements.lock}\n" +
+			"determinism: {env: {OMP_NUM_THREADS: '1'}}\nresources: {wall_seconds: 300, cores: 4, peak_rss_mb: 2100}\n",
+		"atlas/workflow/Snakefile":   "rule all:\n",
+		"atlas/workflow/config.yaml": "n_top_genes: 2000  # assumption A1\n",
+		"atlas/data/manifest.tsv": "path\turl\tsha256\tsize\tsource\tmanual\n" +
+			"data/raw/counts.h5ad\thttps://zenodo.org/records/1/files/counts.h5ad\t" + strings.Repeat("a", 64) + "\t3145728\t\t\n" +
+			"data/raw/table_s1.csv\thttps://journal.example.org/article/1\t" + strings.Repeat("b", 64) + "\t2048\t\t" +
+			"\"Open \"\"Supplementary\"\" on the page, download Table S1\"\n",
+	}
+	checksums := "path\tsha256\tsize\tcompare\toptions\nresults/fig1b/clusters.tsv\tab\t1\texact\t\n" +
+		"results/table1/counts.tsv\tcd\t1\texact\t\n"
+	for id, values := range atlasValues {
+		checksums += ValuesPath(id) + "\t" + SHA256([]byte(values)) + "\t1\texact\t\n"
+		files["atlas/"+referenceValues(id)] = values
+		local := filepath.Join(work, "atlas", filepath.FromSlash(ValuesPath(id)))
+		os.MkdirAll(filepath.Dir(local), 0o755)
+		os.WriteFile(local, []byte(values), 0o644)
+	}
+	files["atlas/expected/checksums.tsv"] = checksums
+	return files
 }
 
 // printed writes the report's PDF as `storyteller pdf` would, after the report.
@@ -787,11 +820,10 @@ func TestFinalChecksThePackedPipelineAgainstTheFacts(t *testing.T) {
 	dir, work := finished(t)
 	facts, _ := Load(dir)
 	archive := filepath.Join(work, "atlas.tar.gz")
-	writeArchive(t, archive, map[string]string{
-		"atlas/workflow/config.yaml": "n_top_genes: 2000  # assumption A1\nresolution: 0.8\n",
-		"atlas/expected/checksums.tsv": "path\tsha256\tsize\tcompare\toptions\n" +
-			"results/fig1b/clusters.tsv\tab\t1\texact\t\nresults/table1/summary.tsv\tcd\t1\texact\t\n",
-	})
+	files := atlasPipeline(work)
+	files["atlas/workflow/config.yaml"] = "n_top_genes: 2000  # assumption A1\nresolution: 0.8\n"
+	files["atlas/expected/checksums.tsv"] = strings.Replace(files["atlas/expected/checksums.tsv"], "table1/counts.tsv", "table1/summary.tsv", 1)
+	writeArchive(t, archive, files)
 	problems := strings.Join(FinalProblems(dir, facts), "\n")
 	for _, want := range []string{
 		"workflow/config.yaml in the pipeline: no comment on resolution (line 2): say where each parameter comes from",
@@ -912,7 +944,7 @@ func TestSealNeedsTheReviewBeforeItRecordedForTheAuditAsItIs(t *testing.T) {
 		t.Error("sealed without a review")
 	}
 	started, err := Review(dir, time.Unix(0, 0))
-	if err != nil || !started.Started || started.Items != 24 {
+	if err != nil || !started.Started || started.Items != 23 {
 		t.Fatalf("started %+v: %v", started, err)
 	}
 	checklist, _ := os.ReadFile(path)
@@ -924,7 +956,7 @@ func TestSealNeedsTheReviewBeforeItRecordedForTheAuditAsItIs(t *testing.T) {
 
 	// Answers: every item needs one; fixed and n/a say what or why.
 	result, _ := Review(dir, time.Unix(0, 0))
-	if result.Recorded || !strings.Contains(strings.Join(result.Problems, "\n"), "24 of 24 items have no status yet: values-current, ") {
+	if result.Recorded || !strings.Contains(strings.Join(result.Problems, "\n"), "23 of 23 items have no status yet: reported-as-printed, ") {
 		t.Errorf("recorded with nothing answered: %+v", result)
 	}
 	answered := strings.ReplaceAll(string(checklist), "    status:\n", "    status: ok\n")
@@ -934,7 +966,7 @@ func TestSealNeedsTheReviewBeforeItRecordedForTheAuditAsItIs(t *testing.T) {
 		"fair-wording:\n    status: fixed", 1)
 	answered = strings.Replace(answered, "user-knows-public:\n    # The user knows that the folder, this chat's transcript and the plan with their comments will be public.\n    status: ok",
 		"user-knows-public:\n    status: later", 1)
-	if answered == string(checklist) || strings.Count(answered, "status: ok") != 21 {
+	if answered == string(checklist) || strings.Count(answered, "status: ok") != 20 {
 		t.Fatalf("the answers were not written:\n%s", answered)
 	}
 	os.WriteFile(path, []byte(answered), 0o644)
@@ -971,7 +1003,7 @@ func TestSealNeedsTheReviewBeforeItRecordedForTheAuditAsItIs(t *testing.T) {
 	session := readJSON(t, filepath.Join(folder, "provenance", "session.json"))
 	kept := mapOf(session["pre_seal_review"])
 	if mapOf(mapOf(kept["items"])["fair-wording"])["status"] != "fixed" || !strings.Contains(str(mapOf(mapOf(kept["items"])["fair-wording"])["note"]), "the paper does not name it") ||
-		mapOf(kept["reviewed"])["at"] != "1970-01-01T00:01:00Z" || len(mapOf(kept["items"])) != 24 {
+		mapOf(kept["reviewed"])["at"] != "1970-01-01T00:01:00Z" || len(mapOf(kept["items"])) != 23 {
 		t.Errorf("session.json does not keep the review: %v", kept)
 	}
 
@@ -1014,5 +1046,132 @@ func TestTheChecklistIsTheSkills(t *testing.T) {
 	}
 	if strings.Join(documented, " ") != strings.Join(recorded, " ") {
 		t.Errorf("the skill's checklist and ReviewChecklist differ:\nskill %v\ncode  %v", documented, recorded)
+	}
+}
+
+func TestValuesComeFromThePipeline(t *testing.T) {
+	dir, work := finished(t)
+	// Left out of targets.yaml, they are read from results/<id>/values.json, with the path.
+	edit(t, filepath.Join(dir, "targets.yaml"), "evidence: {values: {p: 0.03}}", "evidence: {report: claim-1}")
+	facts, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range facts.Targets {
+		target := mapOf(item)
+		if target["id"] == "claim-1" {
+			evidence := mapOf(target["evidence"])
+			if mapOf(evidence["values"])["p"] != 0.03 || evidence["path"] != "results/claim-1/values.json" {
+				t.Errorf("claim-1 evidence %v", evidence)
+			}
+		}
+	}
+	if problems := Validate(facts, true).Errors; len(problems) > 0 {
+		t.Errorf("values read from the pipeline are refused: %v", problems)
+	}
+
+	// Typed by hand and different: an error, before scoring too.
+	edit(t, filepath.Join(dir, "targets.yaml"), "values: {total: 2638}", "values: {total: 2700}")
+	facts, _ = Load(dir)
+	if problems := strings.Join(Validate(facts, false).Errors, "\n"); !strings.Contains(problems,
+		"table1: evidence.values are not what the pipeline wrote in "+filepath.Join(work, "atlas", "results", "table1", "values.json")) {
+		t.Errorf("typed values that differ are accepted:\n%s", problems)
+	}
+	edit(t, filepath.Join(dir, "targets.yaml"), "values: {total: 2700}", "values: {total: 2638}")
+
+	// The pipeline ran again since it was packed: the archive's copy is not what the audit says.
+	os.WriteFile(filepath.Join(work, "atlas", "results", "fig1b", "values.json"), []byte(`{"clusters": 9}`), 0o644)
+	facts, _ = Load(dir)
+	problems := strings.Join(PipelineProblems(str(facts.Paper["archive"]), facts), "\n")
+	if !strings.Contains(problems, "fig1b: evidence.values are not the values the pipeline in the archive") {
+		t.Errorf("stale values are accepted:\n%s", problems)
+	}
+	os.WriteFile(filepath.Join(work, "atlas", "results", "fig1b", "values.json"), []byte(atlasValues["fig1b"]), 0o644)
+
+	// A pipeline that does not write a target's values, or was frozen without keeping a copy.
+	files := atlasPipeline(work)
+	delete(files, "atlas/"+referenceValues("table1"))
+	delete(files, "atlas/"+referenceValues("fig1b"))
+	files["atlas/expected/checksums.tsv"] = strings.Replace(files["atlas/expected/checksums.tsv"], ValuesPath("fig1b"), "results/fig1b/other.json", 1)
+	archive := filepath.Join(work, "atlas.tar.gz")
+	writeArchive(t, archive, files)
+	facts, _ = Load(dir)
+	problems = strings.Join(PipelineProblems(archive, facts), "\n")
+	for _, want := range []string{
+		"fig1b: the pipeline in the archive " + archive + " does not write results/fig1b/values.json: add a step that writes " +
+			"what it reproduced there, under the names of reported (clusters)",
+		"table1: the pipeline in the archive " + archive + " has no reference copy of results/table1/values.json",
+	} {
+		if !strings.Contains(problems, want) {
+			t.Errorf("missing %q in\n%s", want, problems)
+		}
+	}
+}
+
+func TestSealedReadmeSaysHowToRerunAndVerifyChecksThePipeline(t *testing.T) {
+	dir, work := finished(t)
+	socket, _ := fakeBridge(t, []map[string]any{{"t": "1", "role": "agent", "text": "table1 revised; claim-1 dissent."}})
+	transcript, err := Transcript(socket, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder, seal, err := Seal(dir, SealOptions{Out: filepath.Join(work, "out"), Transcript: transcript, Now: time.Unix(0, 0)})
+	if err != nil {
+		if problems, ok := err.(*ProblemsError); ok {
+			t.Fatal(problems.Problems)
+		}
+		t.Fatal(err)
+	}
+	if seal["seal"] != SealVersion || SealVersion != 3 {
+		t.Errorf("seal %v", seal["seal"])
+	}
+	readme, _ := os.ReadFile(filepath.Join(folder, "README.md"))
+	for _, want := range []string{
+		"## How to rerun",
+		"codeflower reproduce pipeline.tar.gz --data FOLDER --output rerun",
+		"(`ghcr.io/example/sandbox:1@sha256:feed`)",
+		"The audit's run took 5 min on 4 cores, with up to 2100 MB of memory.",
+		"| `data/raw/counts.h5ad` | downloaded by `codeflower reproduce` from https://zenodo.org/records/1/files/counts.h5ad | 3.0 MB |",
+		"| `data/raw/table_s1.csv` | **by hand**: Open \"Supplementary\" on the page, download Table S1 (https://journal.example.org/article/1) | 2 kB |",
+		"give it with `--data FOLDER`",
+		"`uv pip install --require-hashes --no-deps -r env/requirements.lock`",
+		"`OMP_NUM_THREADS=1`",
+		"The audit ran on linux/amd64",
+		"| table1 | close | processed, limited by resources | workstation (measured) |",
+	} {
+		if !strings.Contains(string(readme), want) {
+			t.Errorf("README lacks %q:\n%s", want, readme)
+		}
+	}
+	if problems := Verify(folder); len(problems) > 0 {
+		t.Fatal(problems)
+	}
+
+	// pipeline/ edited, every hash recomputed: it is no longer the archive, nor what the audit says.
+	forged := filepath.Join(t.TempDir(), "forged")
+	os.Rename(copyDir(t, folder), forged)
+	os.WriteFile(filepath.Join(forged, "pipeline", filepath.FromSlash(referenceValues("fig1b"))), []byte(`{"clusters": 7}`), 0o644)
+	os.WriteFile(filepath.Join(forged, "pipeline", "workflow", "extra.smk"), []byte("rule x:\n"), 0o644)
+	reseal(t, forged)
+	problems := strings.Join(Verify(forged), "\n")
+	for _, want := range []string{
+		"pipeline/expected/reference/results/fig1b/values.json: differs from pipeline.tar.gz",
+		"pipeline/workflow/extra.smk: not in pipeline.tar.gz",
+		"fig1b: evidence.values are not the values the pipeline in pipeline/ wrote in results/fig1b/values.json",
+	} {
+		if !strings.Contains(problems, want) {
+			t.Errorf("missing %q in\n%s", want, problems)
+		}
+	}
+
+	// A seal 2 folder, from before, verifies without these checks.
+	second := filepath.Join(t.TempDir(), "seal-2")
+	os.Rename(copyDir(t, forged), second)
+	sealJSON := readJSON(t, filepath.Join(second, "SEAL.json"))
+	sealJSON["seal"] = 2
+	data, _ := Canonical(sealJSON)
+	os.WriteFile(filepath.Join(second, "SEAL.json"), data, 0o644)
+	if problems := Verify(second); len(problems) > 0 {
+		t.Errorf("a seal 2 folder fails: %v", problems)
 	}
 }

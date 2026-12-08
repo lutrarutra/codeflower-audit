@@ -32,8 +32,10 @@ import (
 const (
 	AuditVersion = 1
 	Rubric       = 1
-	// SealVersion 2 adds report/report.pdf; Verify still accepts 1.
-	SealVersion = 2
+	// SealVersion 2 adds report/report.pdf; 3 makes pipeline/ the archive unpacked and every value in
+	// audit.json one the pipeline wrote (results/<id>/values.json), and adds "How to rerun" to the
+	// README. Verify still accepts 1 and 2.
+	SealVersion = 3
 )
 
 // Vocabularies of the rubric (the skill's references/rubric.md explains them).
@@ -104,6 +106,9 @@ type Facts struct {
 	Consistency map[string]any
 	// Recorded is recorded.json: what score recorded itself (agent, model, resources).
 	Recorded map[string]any
+	// valueProblems are values files that could not be read into evidence.values,
+	// or that differ from values written by hand (see fillValues).
+	valueProblems []string
 }
 
 // Load reads paper.yaml, targets.yaml and consistency.yaml from an audit folder.
@@ -144,6 +149,7 @@ func Load(dir string) (Facts, error) {
 		}
 		facts.Recorded, _ = recorded.(map[string]any)
 	}
+	fillValues(&facts)
 	return facts, nil
 }
 
@@ -314,6 +320,9 @@ func Validate(facts Facts, final bool) Problems {
 	if final && len(facts.Targets) == 0 {
 		p.err("targets.yaml: no targets")
 	}
+	for _, problem := range facts.valueProblems {
+		p.err("%s", problem)
+	}
 	blind := mapOf(mapOf(paper["independence"])["blind_outcomes"])
 	seen := map[string]bool{}
 	relied := map[string]bool{}  // assumptions a target relies on
@@ -440,7 +449,7 @@ func Validate(facts Facts, final bool) Problems {
 				p.warn("paper.yaml: assumption %s: no target relies on it (a target's assumptions): name it there, or remove it", id)
 			}
 		}
-		// Integrity rule 6: a revision or a dissent is an intervention too.
+		// Integrity rule 7: a revision or a dissent is an intervention too.
 		recorded := map[string]int{}
 		for _, item := range list(paper["interventions"]) {
 			recorded[str(mapOf(item)["kind"])]++

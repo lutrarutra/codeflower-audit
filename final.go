@@ -171,10 +171,18 @@ const (
 
 // PipelineProblems checks the packed pipeline against the facts: every
 // parameter in workflow/config.yaml has a comment (integrity rule 1: where it
-// comes from), and every result a target gives as evidence is one the pipeline
-// writes and `codeflower reproduce` compares (expected/checksums.tsv).
+// comes from), every result a target gives as evidence is one the pipeline
+// writes and `codeflower reproduce` compares (expected/checksums.tsv), and
+// every value the audit records is the one the pipeline wrote in
+// results/<id>/values.json (see values.go).
 func PipelineProblems(archive string, facts Facts) []string {
-	files, err := tarball.ReadFiles(archive, 8<<20, pipelineConfig, pipelineExpected)
+	names := []string{pipelineConfig, pipelineExpected}
+	for _, item := range facts.Targets {
+		if id := str(mapOf(item)["id"]); id != "" {
+			names = append(names, referenceValues(id))
+		}
+	}
+	files, err := tarball.ReadFiles(archive, 8<<20, names...)
 	if err != nil {
 		return []string{fmt.Sprintf("paper.yaml: archive %s: %v", archive, err)}
 	}
@@ -190,6 +198,10 @@ func PipelineProblems(archive string, facts Facts) []string {
 			archive, pipelineConfig, strings.Join(shown, ", "), more))
 	}
 	results := expectedResults(files[pipelineExpected])
+	problems = append(problems, valuesProblems(facts.Targets,
+		func(id string) []byte { return files[referenceValues(id)] },
+		func(id string) bool { return slices.Contains(results, ValuesPath(id)) },
+		"the archive "+archive, "run the pipeline, score, freeze and pack again")...)
 	if len(results) == 0 {
 		return problems
 	}
