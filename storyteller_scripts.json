@@ -1,4 +1,5 @@
 {
+  "11c2313fdd5e797a677e76f8817b2cc53bef3d7ad3d1700fb0edf4064d3a8c36": "storyteller 0.8.0 runtime.js",
   "1e7b7d8428f6e2b5e8e9ff11a576dd09c635ebae0b40906da9d49fc1cb6a2146": "storyteller 0.6.5 vendor/plotly-strict.min.js",
   "484dad580b3a2d041aea0c0a5cc0729208f2dfbdc90b10c296c3fb032a761067": "storyteller 0.6.5 comments.js",
   "aaf12ff1d4671f7e93f6df4291651ab4ca6b76c0ea5f1576ec1030e3c2819a20": "storyteller 0.6.5 vendor/plotly-cartesian.min.js",
