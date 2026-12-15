@@ -1175,3 +1175,17 @@ func TestSealedReadmeSaysHowToRerunAndVerifyChecksThePipeline(t *testing.T) {
 		t.Errorf("a seal 2 folder fails: %v", problems)
 	}
 }
+
+func TestSessionIDFromTheAgentsVariables(t *testing.T) {
+	env := map[string]string{"ANTIGRAVITY_CONVERSATION_ID": "a1"}
+	if got := SessionID(func(name string) string { return env[name] }); got != "a1" {
+		t.Fatalf("SessionID = %q, want a1", got)
+	}
+	env["CLAUDE_CODE_SESSION_ID"] = "c1"
+	if got := SessionID(func(name string) string { return env[name] }); got != "c1" {
+		t.Fatalf("SessionID = %q, want c1 first", got)
+	}
+	if got := SessionID(func(string) string { return "" }); got != "" {
+		t.Fatalf("SessionID = %q outside a chat", got)
+	}
+}

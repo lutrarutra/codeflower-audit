@@ -259,10 +259,7 @@ replaces the folder; the new seal names the one it replaces.`,
 			writer := command.OutOrStdout()
 			var transcript []byte
 			if !noTranscript {
-				sessionID := os.Getenv("CLAUDE_CODE_SESSION_ID")
-				if sessionID == "" {
-					sessionID = os.Getenv("CODEX_THREAD_ID")
-				}
+				sessionID := audit.SessionID(os.Getenv)
 				var err error
 				transcript, err = audit.Transcript(os.Getenv("CODEFLOWER_SHOW_SOCKET"), os.Getenv("CODEFLOWER_AGENT_NAME"), sessionID)
 				if err != nil {

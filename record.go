@@ -11,9 +11,20 @@ import (
 )
 
 // sessionEnv are the variables agents export to their commands with their chat's id.
-var sessionEnv = []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"}
+var sessionEnv = []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID"}
 
 var safeSession = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+
+// SessionID is the id of the chat whose agent runs this command, from the
+// first of sessionEnv it exports; empty outside such a chat.
+func SessionID(getenv func(string) string) string {
+	for _, name := range sessionEnv {
+		if value := getenv(name); value != "" {
+			return value
+		}
+	}
+	return ""
+}
 
 // Record writes recorded.json in the audit folder: the chat's agent and model,
 // as the bridge records them (CODEFLOWER_SESSION_INFO_DIR, as storyteller reads
@@ -52,13 +63,7 @@ func sessionInfo(getenv func(string) string) map[string]any {
 	if directory == "" {
 		return nil
 	}
-	session := ""
-	for _, name := range sessionEnv {
-		if value := getenv(name); value != "" {
-			session = value
-			break
-		}
-	}
+	session := SessionID(getenv)
 	var paths []string
 	if session != "" {
 		if !safeSession.MatchString(session) {
