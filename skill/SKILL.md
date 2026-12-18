@@ -251,8 +251,9 @@ plan and how the work went, never an outcome that is not also in `targets.yaml`.
     run (you run them only when they ask): upload it to the audit registry with
     `codeflower-audit submit audit-SLUG/` (it needs `CODEFLOWER_REGISTRY_TOKEN`, a token from the
     registry's Settings, and `CODEFLOWER_AUDIT_REGISTRY`), or push it to a new empty GitHub repository
-    with the topic `codeflower-audit` (`gh repo create NAME --public --source . --push` from the
-    folder) and submit that repository on the registry's site. Any edit breaks the seal. To
+    named `cf-audit-SLUG` with the topic `codeflower-audit` and submit that repository on the registry's
+    site. For the push, give the commands seal printed, as they are (`git init`, a commit, `gh repo
+    create … --push`, `gh repo edit --add-topic`): `.git` is not sealed, any other edit breaks the seal. To
     change a sealed audit, reopen it with the user, change the facts, score and seal again: the new
     seal records the one it replaces.
 

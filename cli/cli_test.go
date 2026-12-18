@@ -77,3 +77,24 @@ func TestRootsPlanReadsCodeflowerRoots(t *testing.T) {
 		t.Fatalf("no codeflower-roots: %s %v", plan, err)
 	}
 }
+
+func TestPublishCommands(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), "audit-10-1234-example")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	first := publishCommands(folder)
+	for _, want := range []string{"git init && git add -A -f . && git commit", "gh repo create cf-audit-10-1234-example --public --source . --push",
+		"gh repo edit --add-topic codeflower-audit"} {
+		if !strings.Contains(first, want) {
+			t.Errorf("first seal: missing %q in\n%s", want, first)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(folder, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	again := publishCommands(folder)
+	if strings.Contains(again, "gh repo create") || !strings.Contains(again, "git push") {
+		t.Errorf("sealed again: want a commit and a push, got\n%s", again)
+	}
+}

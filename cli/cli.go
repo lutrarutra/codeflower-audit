@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -297,8 +298,7 @@ replaces the folder; the new seal names the one it replaces.`,
 			if plan == nil && !noRoots {
 				fmt.Fprintln(writer, "  note: sealed without a plan (no ideas in Roots, or codeflower-roots is not here)")
 			}
-			fmt.Fprintln(writer, "  Push this folder unchanged to a new, empty GitHub repository with the topic codeflower-audit.")
-			fmt.Fprintln(writer, "  Any edit breaks the seal; to change the audit, reopen it and seal it again.")
+			fmt.Fprint(writer, publishCommands(folder))
 			return nil
 		},
 	}
@@ -372,4 +372,24 @@ the HTML), and that every revised or disputed outcome appears in the transcript.
 		},
 	}
 	return command
+}
+
+// publishCommands says how to push a sealed folder unchanged to GitHub: .git is
+// not sealed, so a commit leaves the seal intact. -f adds what a .gitignore in
+// the folder hides (a pipeline's results/), since every sealed file must be there. A folder sealed again keeps
+// the .git of the previous seal, and then a commit and a push are enough.
+func publishCommands(folder string) string {
+	var b strings.Builder
+	b.WriteString("  Publish it unchanged (.git is not sealed; any other edit breaks the seal). From the folder:\n")
+	fmt.Fprintf(&b, "    cd %s\n", folder)
+	if _, err := os.Stat(filepath.Join(folder, ".git")); err == nil {
+		b.WriteString("    git add -A -f . && git commit -m \"Seal again\" && git push\n")
+	} else {
+		b.WriteString("    git init && git add -A -f . && git commit -m \"Sealed audit\"\n")
+		fmt.Fprintf(&b, "    gh repo create cf-%s --public --source . --push\n", filepath.Base(folder))
+		b.WriteString("    gh repo edit --add-topic codeflower-audit\n")
+	}
+	b.WriteString("  or upload it to the audit registry: codeflower-audit submit .\n")
+	b.WriteString("  To change the audit, reopen it and seal it again.\n")
+	return b.String()
 }
